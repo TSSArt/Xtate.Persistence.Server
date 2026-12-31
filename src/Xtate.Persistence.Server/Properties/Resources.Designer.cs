@@ -61,20 +61,11 @@ namespace Xtate.Persistence.Server {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to Whether the host may use the state machine cannot be found out now..
+        ///   Looks up a localized string similar to Whether the host may use the partition cannot be found out now..
         /// </summary>
         internal static string ErrorMessage_AccessIsNotKnown {
             get {
                 return ResourceManager.GetString("ErrorMessage_AccessIsNotKnown", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to The state machine is not registered at this host..
-        /// </summary>
-        internal static string ErrorMessage_AnotherHostHasTheStateMachine {
-            get {
-                return ResourceManager.GetString("ErrorMessage_AnotherHostHasTheStateMachine", resourceCulture);
             }
         }
         
@@ -106,6 +97,15 @@ namespace Xtate.Persistence.Server {
         }
         
         /// <summary>
+        ///   Looks up a localized string similar to The host may not use the partition..
+        /// </summary>
+        internal static string ErrorMessage_PartitionIsRefused {
+            get {
+                return ResourceManager.GetString("ErrorMessage_PartitionIsRefused", resourceCulture);
+            }
+        }
+        
+        /// <summary>
         ///   Looks up a localized string similar to Too many check points are being written..
         /// </summary>
         internal static string ErrorMessage_TooManyWrites {
@@ -115,7 +115,7 @@ namespace Xtate.Persistence.Server {
         }
         
         /// <summary>
-        ///   Looks up a localized string similar to The persistence server needs a handler of OnBearer and one of OnSession..
+        ///   Looks up a localized string similar to The persistence server needs a handler of OnBearer and one of OnPartition..
         /// </summary>
         internal static string Exception_EventHasNoHandler {
             get {
@@ -165,15 +165,6 @@ namespace Xtate.Persistence.Server {
         internal static string Exception_SearchPathNamesNoSchema {
             get {
                 return ResourceManager.GetString("Exception_SearchPathNamesNoSchema", resourceCulture);
-            }
-        }
-        
-        /// <summary>
-        ///   Looks up a localized string similar to The tree needs an id that no other tree with the same root has..
-        /// </summary>
-        internal static string Exception_TreeHasNoId {
-            get {
-                return ResourceManager.GetString("Exception_TreeHasNoId", resourceCulture);
             }
         }
         

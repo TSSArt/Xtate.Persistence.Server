@@ -19,7 +19,7 @@ The library and the tests target `net11.0` and `net10.0`.
 - `Hosting/PersistenceServerExtensions.cs` is the composition root: `AddPersistenceServer` and `MapPersistenceServer`.
 - `Access` holds the two events and `AccessQuestions`, which asks them. Who may use what is the decision of the application, never of the library.
 - `Endpoints/PersistenceEndpoint.cs` is the gRPC service of `Protos/persistence.proto`. It checks what comes in and turns refusals into statuses.
-- `Data` holds the SQL: `TreeWriters` (which host a tree is open for), `PairStore` (the pairs), `PersistenceDatabase` (the tables).
+- `Data` holds the SQL: `PairStore` (the pairs), `PersistenceDatabase` (the tables).
 - `Storages` holds what one write brings, free of SQL and gRPC.
 
 The library depends on the ASP.NET Core framework, gRPC and Npgsql only: on no other library of Xtate, and not on the engine.
@@ -31,6 +31,7 @@ Public are the events with their contexts, the two extension methods and `Persis
 - The container is that of ASP.NET Core with constructor injection, and the log is `Microsoft.Extensions.Logging` with `[LoggerMessage]`.
 - No `ConfigureAwait(false)`: ASP.NET Core has no synchronization context.
 - Fail closed: no answer, an unknown answer and a failed handler all refuse the call.
+- Every statement on `storage` names the tenant of the caller.
 - Never log a bearer token, a name or a value of a pair.
 - Never change a script that was released: add the next one. Its checksum is in every database.
 - The folder is `Scripts`, not `Sql`: `.gitignore` ignores every `sql/` folder.
@@ -55,6 +56,6 @@ The tests of the database need the two connection strings of the README; without
 1. Decide whether the change belongs to the library or to the application that answers the events.
 2. Add a focused test; what a host sees is tested through the network with the client of the contract.
 3. Build and test both targets.
-4. After a change of the contract build its clients too.
+4. After a change of the contract copy it to Xtate.Persistence.Client (`Bundle.proj` of the main repository) and build that too.
 5. Keep generated files and unrelated existing work untouched.
 6. Update the README when an event, a rule, a limit, a table or an event id changes.

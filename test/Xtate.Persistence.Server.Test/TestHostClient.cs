@@ -64,9 +64,9 @@ internal sealed class TestHostClient : IDisposable
 	public static Change RemoveAll(string prefix) => new() { RemoveAll = Bytes(prefix) };
 
 	/// <summary>The last check point and the pairs, as <c>name=value</c> in the order of the names.</summary>
-	public async Task<(Guid CheckPoint, string Pairs)> Read(string session, string key = "ctx")
+	public async Task<(Guid CheckPoint, string Pairs)> Read(string partition, string key = "ctx", string? section = null)
 	{
-		using var call = _client.Read(new StorageId { SessionId = session, Key = key }, _headers);
+		using var call = _client.Read(Id(partition, section, key), _headers);
 		var parts = new List<ReadPart>();
 
 		await foreach (var part in call.ResponseStream.ReadAllAsync())
@@ -81,26 +81,32 @@ internal sealed class TestHostClient : IDisposable
 	}
 
 	/// <summary>Writes a check point after the given one and returns its id.</summary>
-	public Task<Guid> Write(string session, Guid after, params Change[] changes) => Write(session, [after], changes);
+	public Task<Guid> Write(string partition, Guid after, params Change[] changes) => Write(partition, [after], changes);
 
-	public async Task<Guid> Write(string session, Guid[] after, params Change[] changes)
+	public Task<Guid> Write(string partition, Guid[] after, params Change[] changes) => Write(Id(partition, section: null, key: "ctx"), after, changes);
+
+	/// <summary>Writes the first check point of a storage in a section.</summary>
+	public Task<Guid> WriteSection(string partition, string section, params Change[] changes) => Write(Id(partition, section, key: "ctx"), [Guid.Empty], changes);
+
+	private async Task<Guid> Write(StorageId storage, Guid[] after, Change[] changes)
 	{
 		var checkPoint = Guid.NewGuid();
-		using var call = await Begin(session, changes);
+		using var call = await Begin(storage, changes);
 
-		await call.RequestStream.WriteAsync(new WritePart { Commit = new Commit { CheckPoint = Bytes(checkPoint), After = { after.Select(Bytes) } } });
-		await call.RequestStream.CompleteAsync();
+		await Commit(call, checkPoint, after);
 		await call.ResponseAsync;
 
 		return checkPoint;
 	}
 
 	/// <summary>Sends everything but the commit.</summary>
-	public async Task<AsyncClientStreamingCall<WritePart, Done>> Begin(string session, params Change[] changes)
+	public Task<AsyncClientStreamingCall<WritePart, Done>> Begin(string partition, params Change[] changes) => Begin(Id(partition, section: null, key: "ctx"), changes);
+
+	private async Task<AsyncClientStreamingCall<WritePart, Done>> Begin(StorageId storage, Change[] changes)
 	{
 		var call = _client.Write(_headers);
 
-		await call.RequestStream.WriteAsync(new WritePart { Start = new StorageId { SessionId = session, Key = "ctx" } });
+		await call.RequestStream.WriteAsync(new WritePart { Start = storage });
 
 		foreach (var chunk in changes.Chunk(1000))
 		{
@@ -110,9 +116,21 @@ internal sealed class TestHostClient : IDisposable
 		return call;
 	}
 
-	public async Task Remove(string session, string? key)
+	/// <summary>Sends the commit and ends what is sent.</summary>
+	public static async Task Commit(AsyncClientStreamingCall<WritePart, Done> call, Guid checkPoint, params Guid[] after)
 	{
-		var request = new RemoveRequest { SessionId = session };
+		await call.RequestStream.WriteAsync(new WritePart { Commit = new Commit { CheckPoint = Bytes(checkPoint), After = { after.Select(Bytes) } } });
+		await call.RequestStream.CompleteAsync();
+	}
+
+	public async Task Remove(string partition, string? key, string? section = null)
+	{
+		var request = new RemoveRequest { Partition = partition };
+
+		if (section is not null)
+		{
+			request.Section = section;
+		}
 
 		if (key is not null)
 		{
@@ -128,6 +146,18 @@ internal sealed class TestHostClient : IDisposable
 		var exception = await Assert.ThrowsExactlyAsync<RpcException>(call);
 
 		return (exception.StatusCode, exception.Trailers.GetValue("owner-address"));
+	}
+
+	private static StorageId Id(string partition, string? section, string key)
+	{
+		var id = new StorageId { Partition = partition, Key = key };
+
+		if (section is not null)
+		{
+			id.Section = section;
+		}
+
+		return id;
 	}
 
 	private static ByteString Bytes(string text) => ByteString.CopyFrom(text, Encoding.UTF8);

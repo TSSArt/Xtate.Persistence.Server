@@ -20,9 +20,13 @@ namespace Xtate.Persistence.Server;
 /// <summary>What the database takes as an identifier.</summary>
 internal static class Identifier
 {
-	public const int MaxSessionIdLength = 512;
+	/// <summary>The longest partition: a session id of 512 characters and what a host puts before it.</summary>
+	public const int MaxPartitionLength = 576;
 
-	/// <summary>The longest tenant and the longest name of a host.</summary>
+	/// <summary>The longest section: a session id.</summary>
+	public const int MaxSectionLength = 512;
+
+	/// <summary>The longest name of a host and the longest tenant.</summary>
 	public const int MaxNameLength = 128;
 
 	public static bool IsValid(string id, int maxLength) => id.Length > 0 && id.Length <= maxLength && !id.Contains('\0');

@@ -40,15 +40,14 @@ public static class PersistenceServerExtensions
 		var events = new PersistenceServerEvents();
 		configure(events);
 
-		if (events is not { OnBearer: { } onBearer, OnSession: { } onSession })
+		if (events is not { OnBearer: { } onBearer, OnPartition: { } onPartition })
 		{
 			throw new InvalidOperationException(Resources.Exception_EventHasNoHandler);
 		}
 
 		services.TryAddSingleton(TimeProvider.System);
-		services.AddSingleton(provider => new AccessQuestions(onBearer, onSession, provider.GetRequiredService<ILogger<AccessQuestions>>()));
+		services.AddSingleton(provider => new AccessQuestions(onBearer, onPartition, provider.GetRequiredService<ILogger<AccessQuestions>>()));
 		services.AddSingleton<PersistenceDatabase>();
-		services.AddSingleton<TreeWriters>();
 		services.AddSingleton<PairStore>();
 		services.AddSingleton<PersistenceEndpoint>();
 		services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>(name: @"persistence", tags: [@"ready"]);

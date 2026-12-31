@@ -88,7 +88,7 @@ public sealed partial class PersistenceDatabase(ILogger<PersistenceDatabase> log
 		var grant = await transaction.Command(
 			@"select format('grant usage on schema %1$I to %2$I;
 			                 grant select on persistence_version to %2$I;
-			                 grant select, insert, update, delete on tree, machine, storage, pair to %2$I', current_schema(), rolname) from pg_roles where rolname = @role", (@"role", runtimeRole)).Scalar(token);
+			                 grant select, insert, update, delete on storage, pair to %2$I', current_schema(), rolname) from pg_roles where rolname = @role", (@"role", runtimeRole)).Scalar(token);
 
 		if (grant is not string sql)
 		{

@@ -21,16 +21,17 @@ namespace Xtate.Persistence.Server;
 
 /// <summary>The host that calls, as the application named it.</summary>
 /// <param name="httpContext">The call.</param>
-/// <param name="bearer">Its token. Never logged.</param>
-/// <param name="tenant">The tenant whose state machines it runs.</param>
-/// <param name="name">Its name in the tenant.</param>
-internal sealed class Caller(HttpContext httpContext, string bearer, string tenant, string name)
+/// <param name="bearer">Its token; <c>null</c>: it sent none. Never logged.</param>
+/// <param name="name">Its name.</param>
+/// <param name="tenantId">The tenant whose data it uses; <c>null</c>: none.</param>
+internal sealed class Caller(HttpContext httpContext, string? bearer, string name, string? tenantId)
 {
 	public HttpContext HttpContext => httpContext;
 
-	public string Bearer => bearer;
-
-	public string Tenant => tenant;
+	public string? Bearer => bearer;
 
 	public string Name => name;
+
+	/// <summary>The tenant the application accepted; <c>null</c>: none.</summary>
+	public string? TenantId => tenantId;
 }

@@ -5,11 +5,15 @@ package xtate.persistence;
 
 option csharp_namespace = "Xtate.Persistence.Protocol";
 
-// The host is known by its bearer token, in the header "authorization". Every call may end with
-//   UNAUTHENTICATED:     the token belongs to no host;
+// Two headers of a call say who makes it. A host may leave out each of them; the server decides whether it needs it.
+//   authorization:       "Bearer " and the token of the host;
+//   tenant-id:           the tenant the host works for, 1 to 128 printable ASCII characters without a space. The same partition of
+//                        two tenants is two partitions. A server that knows the tenant of the host refuses any other one.
+// Every call may end with
+//   UNAUTHENTICATED:     the server does not accept the token or the tenant, or needs one that is missing;
 //   INVALID_ARGUMENT:    a value is missing or out of its range;
-//   FAILED_PRECONDITION: another host has the state machine; the trailer "owner-address" names it when it is known;
-//   UNAVAILABLE:         whose token it is, or whether the host may have the state machine, cannot be found out now;
+//   FAILED_PRECONDITION: the host may not use the partition; the trailer "owner-address" names the host that may, when it is known;
+//   UNAVAILABLE:         whose token it is, or whether the host may use the partition, cannot be found out now;
 //   DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED: the server gave the call up, which it may do at any time; the host may repeat it.
 service Persistence {
 	// All pairs of the storage as they are after its last check point.
@@ -19,13 +23,15 @@ service Persistence {
 	// ABORTED: the last check point is none of those the commit may follow; somebody else wrote.
 	rpc Write (stream WritePart) returns (Done);
 
-	// Removes a storage, or all of the state machine, and with a root its whole tree. What is not there is removed already.
+	// Removes a storage, or all of a section, or all of the partition. What is not there is removed already.
 	rpc Remove (RemoveRequest) returns (Done);
 }
 
 message StorageId {
-	string session_id = 1;
-	string key = 2;
+	string partition = 1;
+	// A part of the partition that can be removed apart from the rest. Not set: the storage is in the partition itself.
+	optional string section = 2;
+	string key = 3;
 }
 
 message Pair {
@@ -69,9 +75,11 @@ message WritePart {
 }
 
 message RemoveRequest {
-	string session_id = 1;
-	// Not set: all storages of the state machine.
-	optional string key = 2;
+	string partition = 1;
+	// Not set: with a key the storage in the partition itself, without one all of the partition with its sections.
+	optional string section = 2;
+	// Not set: all storages of the section, or of the partition.
+	optional string key = 3;
 }
 
 message Done {

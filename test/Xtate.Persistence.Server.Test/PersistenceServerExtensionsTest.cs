@@ -29,17 +29,17 @@ public class PersistenceServerExtensionsTest
 {
 	private static readonly Func<BearerContext, Task> OnBearer = static _ => Task.CompletedTask;
 
-	private static readonly Func<SessionContext, Task> OnSession = static _ => Task.CompletedTask;
+	private static readonly Func<PartitionContext, Task> OnPartition = static _ => Task.CompletedTask;
 
 	[TestMethod]
 	[DataRow(false, false)]
 	[DataRow(true, false)]
 	[DataRow(false, true)]
-	public void EventWithoutAHandler_IsRefused(bool hasOnBearer, bool hasOnSession) =>
+	public void EventWithoutAHandler_IsRefused(bool hasOnBearer, bool hasOnPartition) =>
 		Assert.ThrowsExactly<InvalidOperationException>(() => new ServiceCollection().AddPersistenceServer(events =>
 																										   {
 																											   events.OnBearer = hasOnBearer ? OnBearer : null;
-																											   events.OnSession = hasOnSession ? OnSession : null;
+																											   events.OnPartition = hasOnPartition ? OnPartition : null;
 																										   }));
 
 	[TestMethod]
@@ -49,7 +49,7 @@ public class PersistenceServerExtensionsTest
 		builder.Services.AddPersistenceServer(static events =>
 											  {
 												  events.OnBearer = OnBearer;
-												  events.OnSession = OnSession;
+												  events.OnPartition = OnPartition;
 											  });
 		await using var app = builder.Build();
 

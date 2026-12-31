@@ -45,7 +45,6 @@ internal sealed class TestServer : IAsyncDisposable
 		Log = log;
 		A = new TestHostClient(CreateHandler(), TestAccess.KeyOf("a"), Url);
 		B = new TestHostClient(CreateHandler(), TestAccess.KeyOf("b"), Url);
-		Other = new TestHostClient(CreateHandler(), TestAccess.KeyOf("other"), Url);
 	}
 
 	public TestAccess Access { get; }
@@ -58,8 +57,6 @@ internal sealed class TestServer : IAsyncDisposable
 
 	public TestHostClient B { get; }
 
-	public TestHostClient Other { get; }
-
 	public string Url => _app.Urls.Single();
 
 #region Interface IAsyncDisposable
@@ -68,7 +65,6 @@ internal sealed class TestServer : IAsyncDisposable
 	{
 		A.Dispose();
 		B.Dispose();
-		Other.Dispose();
 
 		await _app.StopAsync();
 		await _app.DisposeAsync();
@@ -92,7 +88,7 @@ internal sealed class TestServer : IAsyncDisposable
 		builder.Services.AddPersistenceServer(events =>
 											  {
 												  events.OnBearer = access.OnBearer;
-												  events.OnSession = access.OnSession;
+												  events.OnPartition = access.OnPartition;
 											  });
 
 		var app = builder.Build();

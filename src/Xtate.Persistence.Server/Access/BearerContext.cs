@@ -22,27 +22,43 @@ namespace Xtate.Persistence.Server;
 /// <summary>The question whose bearer token a call has.</summary>
 public sealed class BearerContext
 {
-	internal BearerContext(HttpContext httpContext, string bearer)
+	internal BearerContext(HttpContext httpContext, string? bearer, string? tenantId)
 	{
 		HttpContext = httpContext;
 		Bearer = bearer;
+		TenantId = tenantId;
 	}
 
 	/// <summary>The call; its <c>RequestServices</c> are the services of the application.</summary>
 	public HttpContext HttpContext { get; }
 
-	/// <summary>The token, as the host sent it: nothing of it is checked but its characters. A secret.</summary>
-	public string Bearer { get; }
+	/// <summary>
+	///     The token, as the host sent it: nothing of it is checked but its characters. <c>null</c>: the host sent none, and
+	///     the handler decides whether it needs one. A secret.
+	/// </summary>
+	public string? Bearer { get; }
+
+	/// <summary>
+	///     The tenant the host says it works for. Nobody checked that. <c>null</c>: it names none, and the handler decides
+	///     whether it has to.
+	/// </summary>
+	public string? TenantId { get; }
 
 	/// <summary>Cancelled when the host gave the call up. How long the check may take is for the handler to limit.</summary>
 	public CancellationToken CancellationToken => HttpContext.RequestAborted;
 
 	internal Caller? Caller { get; private set; }
 
-	/// <summary>The token is good.</summary>
-	/// <param name="tenant">The tenant whose state machines the host runs: it sees those of no other one. At most 128 characters.</param>
-	/// <param name="host">The name of the host in the tenant, always the same for the same host. At most 128 characters.</param>
-	public void Accept(string tenant, string host) =>
+	/// <summary>
+	///     The host may call. When it names a tenant, it has to be the one that is accepted: otherwise the call is refused.
+	/// </summary>
+	/// <param name="host">The name of the host, always the same for the same host. At most 128 characters.</param>
+	/// <param name="tenantId">
+	///     The tenant whose data the host uses: it sees those of no other one. <c>null</c>: the data of no tenant. At most 128
+	///     characters.
+	/// </param>
+	public void Accept(string host, string? tenantId) =>
 		Caller = new Caller(
-			HttpContext, Bearer, Identifier.Require(tenant, Identifier.MaxNameLength, nameof(tenant)), Identifier.Require(host, Identifier.MaxNameLength, nameof(host)));
+			HttpContext, Bearer, Identifier.Require(host, Identifier.MaxNameLength, nameof(host)),
+			tenantId is null ? null : Identifier.Require(tenantId, Identifier.MaxNameLength, nameof(tenantId)));
 }

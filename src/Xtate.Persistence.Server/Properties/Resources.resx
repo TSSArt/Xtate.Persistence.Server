@@ -117,8 +117,8 @@
   <resheader name="writer">
     <value>System.Resources.ResXResourceWriter, System.Windows.Forms, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089</value>
   </resheader>
-  <data name="ErrorMessage_AnotherHostHasTheStateMachine" xml:space="preserve">
-    <value>The state machine is not registered at this host.</value>
+  <data name="ErrorMessage_PartitionIsRefused" xml:space="preserve">
+    <value>The host may not use the partition.</value>
   </data>
   <data name="ErrorMessage_CheckPointFollowsAnotherOne" xml:space="preserve">
     <value>The last check point of the storage is none of those this one may follow.</value>
@@ -133,10 +133,10 @@
     <value>Too many check points are being written.</value>
   </data>
   <data name="ErrorMessage_AccessIsNotKnown" xml:space="preserve">
-    <value>Whether the host may use the state machine cannot be found out now.</value>
+    <value>Whether the host may use the partition cannot be found out now.</value>
   </data>
   <data name="Exception_EventHasNoHandler" xml:space="preserve">
-    <value>The persistence server needs a handler of OnBearer and one of OnSession.</value>
+    <value>The persistence server needs a handler of OnBearer and one of OnPartition.</value>
   </data>
   <data name="Exception_InvalidIdentifier" xml:space="preserve">
     <value>The value must have from 1 to {0} characters and no null character.</value>
@@ -155,8 +155,5 @@
   </data>
   <data name="Exception_RoleDoesNotExist" xml:space="preserve">
     <value>The role {0} does not exist.</value>
-  </data>
-  <data name="Exception_TreeHasNoId" xml:space="preserve">
-    <value>The tree needs an id that no other tree with the same root has.</value>
   </data>
 </root>

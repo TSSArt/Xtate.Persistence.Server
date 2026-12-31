@@ -24,20 +24,17 @@ using PersistenceBase = Xtate.Persistence.Protocol.Persistence.PersistenceBase;
 namespace Xtate.Persistence.Server;
 
 /// <summary>
-///     The gRPC interface for the hosts: checks what a host sends, opens the tree for the host when it is not open, and
-///     turns a refusal into the status of the call. The contract is in <c>persistence.proto</c> and the README.
+///     The gRPC interface for the hosts: checks what a host sends, has the application asked whether the host may use
+///     the partition, and turns a refusal into the status of the call. The contract is in <c>persistence.proto</c> and the README.
 /// </summary>
 internal sealed partial class PersistenceEndpoint(
 	PairStore store,
-	TreeWriters writers,
+	AccessQuestions questions,
 	TimeProvider timeProvider,
 	ILogger<PersistenceEndpoint> logger) : PersistenceBase
 {
 	/// <summary>The largest check point, as the host sends it.</summary>
 	public const int MaxCheckPointSize = 64 * 1024 * 1024;
-
-	/// <summary>The trailer with the address of the host that has the state machine.</summary>
-	private const string OwnerAddressTrailer = @"owner-address";
 
 	/// <summary>About how much one part of an answer has.</summary>
 	private const int PartSize = 64 * 1024;
@@ -54,10 +51,6 @@ internal sealed partial class PersistenceEndpoint(
 
 	private long _heldSize;
 
-	/// <summary>
-	///     Asks the application each time: a storage is opened once, and only so what an earlier tree with the same root left
-	///     behind is not taken for its own.
-	/// </summary>
 	public override async Task Read(StorageId request, IServerStreamWriter<ReadPart> responseStream, ServerCallContext context)
 	{
 		Require(request);
@@ -65,9 +58,9 @@ internal sealed partial class PersistenceEndpoint(
 		await Limited(
 			context, async token =>
 					 {
-						 await Open(context, request.SessionId, token);
+						 await questions.RequireAllowed(CallerOf(context), request.Partition, token);
 
-						 await using var snapshot = await WhenOpen(context, request.SessionId, caller => store.Read(caller, request.SessionId, request.Key, token), notOpen: null, token);
+						 await using var snapshot = await store.Read(CallerOf(context), request.Partition, SectionOf(request), request.Key, token);
 						 await Send(snapshot, responseStream, token);
 					 });
 	}
@@ -95,7 +88,7 @@ internal sealed partial class PersistenceEndpoint(
 
 								 if (size > MaxCheckPointSize)
 								 {
-									 LogTooLarge(logger, CallerOf(context).Name, storage.SessionId, storage.Key, MaxCheckPointSize);
+									 LogTooLarge(logger, CallerOf(context).Name, storage.Partition, SectionOf(storage), storage.Key, MaxCheckPointSize);
 
 									 throw Invalid(nameof(WritePart.Changes));
 								 }
@@ -124,31 +117,47 @@ internal sealed partial class PersistenceEndpoint(
 		return new Done();
 	}
 
+	/// <summary>What is not there is removed already, whoever asks: also when the answer about its removal was lost.</summary>
 	public override async Task<Done> Remove(RemoveRequest request, ServerCallContext context)
 	{
-		RequireId(request.SessionId, Identifier.MaxSessionIdLength, nameof(request.SessionId));
+		RequireId(request.Partition, Identifier.MaxPartitionLength, nameof(request.Partition));
+
+		if (request.HasSection)
+		{
+			RequireId(request.Section, Identifier.MaxSectionLength, nameof(request.Section));
+		}
 
 		if (request.HasKey)
 		{
 			RequireId(request.Key, MaxKeyLength, nameof(request.Key));
 		}
 
+		var section = request.HasSection ? request.Section : null;
+		var key = request.HasKey ? request.Key : null;
+
 		await Limited(
-			context, token => WhenOpen(context, request.SessionId, caller => store.Remove(caller, request.SessionId, request.HasKey ? request.Key : null, token), notOpen: false, token));
+			context, async token =>
+					 {
+						 if (await store.Has(CallerOf(context), request.Partition, section, key, token))
+						 {
+							 await questions.RequireAllowed(CallerOf(context), request.Partition, token);
+							 await store.Remove(CallerOf(context), request.Partition, section, key, token);
+						 }
+					 });
 
 		return new Done();
 	}
 
+	/// <summary>Asks only now, when all of it is here: a host that lost the partition meanwhile may not write.</summary>
 	private async Task Write(ServerCallContext context,
 							 StorageId storage,
 							 CheckPoint checkPoint,
 							 CheckPointChanges changes,
 							 CancellationToken token)
 	{
-		var outcome = await WhenOpen(
-						  context, storage.SessionId, caller => store.Write(caller, storage.SessionId, storage.Key, checkPoint, changes, token), WriteOutcome.NotOpen, token);
+		await questions.RequireAllowed(CallerOf(context), storage.Partition, token);
 
-		if (outcome != WriteOutcome.Written)
+		if (!await store.Write(CallerOf(context), storage.Partition, SectionOf(storage), storage.Key, checkPoint, changes, token))
 		{
 			throw new RpcException(new Status(StatusCode.Aborted, Resources.ErrorMessage_CheckPointFollowsAnotherOne));
 		}
@@ -197,45 +206,6 @@ internal sealed partial class PersistenceEndpoint(
 		}
 	}
 
-	/// <summary>Repeats the work until it finds the tree open for the host.</summary>
-	/// <param name="context">The call.</param>
-	/// <param name="sessionId">A state machine of the tree.</param>
-	/// <param name="work">Does the work.</param>
-	/// <param name="notOpen">What the work returns when the tree is not open for the host, and nothing is done.</param>
-	/// <param name="token">Cancels the work.</param>
-	private async Task<T> WhenOpen<T>(ServerCallContext context,
-									  string sessionId,
-									  Func<Caller, Task<T?>> work,
-									  T? notOpen,
-									  CancellationToken token)
-	{
-		while (true)
-		{
-			var result = await work(CallerOf(context));
-
-			if (!EqualityComparer<T?>.Default.Equals(result, notOpen))
-			{
-				return result!;
-			}
-
-			await Open(context, sessionId, token);
-		}
-	}
-
-	/// <summary>Opens the tree of the state machine for the host that calls.</summary>
-	/// <exception cref="RpcException">The host does not have the tree, or that cannot be found out.</exception>
-	private async Task Open(ServerCallContext context, string sessionId, CancellationToken token)
-	{
-		var answer = await writers.Open(CallerOf(context), sessionId, token);
-
-		if (answer.Tree is null)
-		{
-			Metadata trailers = answer.OwnerAddress is { } address ? new Metadata { { OwnerAddressTrailer, address } } : [];
-
-			throw new RpcException(new Status(StatusCode.FailedPrecondition, Resources.ErrorMessage_AnotherHostHasTheStateMachine), trailers);
-		}
-	}
-
 	private static async Task<WritePart> ReadPart(IAsyncStreamReader<WritePart> requestStream, CancellationToken token) =>
 		await requestStream.MoveNext(token) ? requestStream.Current : throw Invalid(nameof(WritePart.Commit));
 
@@ -277,9 +247,17 @@ internal sealed partial class PersistenceEndpoint(
 
 	private static void Require(StorageId storage)
 	{
-		RequireId(storage.SessionId, Identifier.MaxSessionIdLength, nameof(storage.SessionId));
+		RequireId(storage.Partition, Identifier.MaxPartitionLength, nameof(storage.Partition));
 		RequireId(storage.Key, MaxKeyLength, nameof(storage.Key));
+
+		if (storage.HasSection)
+		{
+			RequireId(storage.Section, Identifier.MaxSectionLength, nameof(storage.Section));
+		}
 	}
+
+	/// <summary><see langword="null" /> for a storage in the partition itself.</summary>
+	private static string? SectionOf(StorageId storage) => storage.HasSection ? storage.Section : null;
 
 	private static void RequireId(string id, int maxLength, string name)
 	{
@@ -297,6 +275,6 @@ internal sealed partial class PersistenceEndpoint(
 	[LoggerMessage(EventId = 34303, Level = LogLevel.Error, Message = "A check point of the host {Host} is refused for now: those that are not committed yet have {MaxSize} bytes together.")]
 	private static partial void LogFull(ILogger logger, string host, long maxSize);
 
-	[LoggerMessage(EventId = 34302, Level = LogLevel.Error, Message = "The host {Host} writes a check point of the storage {Key} of the state machine {ScxmlSessionId} that is larger than {MaxSize} bytes: it is refused.")]
-	private static partial void LogTooLarge(ILogger logger, string host, string scxmlSessionId, string key, int maxSize);
+	[LoggerMessage(EventId = 34302, Level = LogLevel.Error, Message = "The host {Host} writes a check point of the storage {Key} of the section {Section} of the partition {Partition} that is larger than {MaxSize} bytes: it is refused.")]
+	private static partial void LogTooLarge(ILogger logger, string host, string partition, string? section, string key, int maxSize);
 }

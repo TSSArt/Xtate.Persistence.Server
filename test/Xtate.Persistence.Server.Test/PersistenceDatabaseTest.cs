@@ -78,7 +78,7 @@ public class PersistenceDatabaseTest
 
 		await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => TestDatabase.Migrate(migrator, database.RuntimeRole));
 
-		await Assert.ThrowsExactlyAsync<PostgresException>(() => database.Count("tree"));
+		await Assert.ThrowsExactlyAsync<PostgresException>(() => database.Count("storage"));
 	}
 
 	[TestMethod]
@@ -91,7 +91,7 @@ public class PersistenceDatabaseTest
 
 		await Assert.ThrowsExactlyAsync<InvalidOperationException>(() => TestDatabase.Migrate(database.Migrator, role));
 
-		await Assert.ThrowsExactlyAsync<PostgresException>(() => database.Count("tree"));
+		await Assert.ThrowsExactlyAsync<PostgresException>(() => database.Count("storage"));
 	}
 
 	[TestMethod]
@@ -126,7 +126,7 @@ public class PersistenceDatabaseTest
 							   .AddPersistenceServer(static events =>
 													 {
 														 events.OnBearer = static _ => Task.CompletedTask;
-														 events.OnSession = static _ => Task.CompletedTask;
+														 events.OnPartition = static _ => Task.CompletedTask;
 													 })
 							   .BuildServiceProvider();
 

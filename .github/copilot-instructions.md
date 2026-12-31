@@ -9,7 +9,7 @@ Read [`.agents/AGENTS.md`](../.agents/AGENTS.md) for architecture, hazards and c
 ## Working approach
 
 1. Decide whether the change belongs to the library or to the application that answers the events.
-2. Read the terms and the rules in the README before changing `TreeWriters` or `PairStore`.
+2. Read the terms and the rules in the README before changing `AccessQuestions` or `PairStore`.
 3. Add a focused test and see it run against a real PostgreSQL.
 4. Run the narrowest useful test before solution-wide validation.
 

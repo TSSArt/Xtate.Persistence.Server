@@ -1,38 +1,19 @@
--- What state machines keep, and which host may use it. These tables hold the current state, not records: the runtime role changes them.
+-- What state machines keep. These tables hold the current state, not records: the runtime role changes them.
 
--- A root state machine with all it invoked, open for one host: the one that was allowed to open it last.
-create table tree (
-	tenant_id  text    not null check (char_length(tenant_id) between 1 and 128),
-	root_id    text    not null check (char_length(root_id) between 1 and 512),
-	-- The id of the tree: an earlier tree with the same root had another one.
-	tree_id    uuid    not null,
-	host       text    not null check (char_length(host) between 1 and 128),
-	-- A new one with each change of the row: an answer to an older question does not change it.
-	version    uuid    not null default gen_random_uuid(),
-	primary key (tenant_id, root_id)
-);
-
--- The state machines of a tree, the root among them.
-create table machine (
-	tenant_id   text not null,
-	session_id  text not null check (char_length(session_id) between 1 and 512),
-	root_id     text not null,
-	primary key (tenant_id, session_id),
-	foreign key (tenant_id, root_id) references tree (tenant_id, root_id) on delete cascade
-);
-
-create index machine_by_tree on machine (tenant_id, root_id);
-
--- A storage of a state machine.
 create table storage (
-	id           bigint generated always as identity primary key,
-	tenant_id    text   not null,
-	session_id   text   not null,
-	key          text   not null check (char_length(key) between 1 and 64),
+	id           bigint      generated always as identity primary key,
+	-- Empty: the application names no tenant.
+	tenant_id    text        not null check (char_length(tenant_id) <= 128),
+	partition    text        not null check (char_length(partition) between 1 and 576),
+	-- Empty: the storage is in the partition itself.
+	section      text        not null check (char_length(section) <= 512),
+	key          text        not null check (char_length(key) between 1 and 64),
 	-- The last check point.
-	check_point  uuid   not null,
-	unique (tenant_id, session_id, key),
-	foreign key (tenant_id, session_id) references machine (tenant_id, session_id) on delete cascade
+	check_point  uuid        not null,
+	created_at   timestamptz not null default now(),
+	-- When the last check point was written. A state machine that waits writes nothing: an old one is no sign that nobody needs it.
+	updated_at   timestamptz not null default now(),
+	unique (tenant_id, partition, section, key)
 );
 
 -- The pairs of a storage. The content is the host's: the service does not read it. A value is overwritten in place, so a page

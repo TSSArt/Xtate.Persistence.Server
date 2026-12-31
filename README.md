@@ -7,8 +7,11 @@
 What it does: makes an application of ASP.NET Core a persistence server. That is a gRPC service that keeps what the state machines of
 several hosts store, as pairs of a name and a value, in PostgreSQL. Any number of instances of the application may run.
 
-The library does not know who may use what: it asks the application by two events. It knows nothing of the engine either: names and
-values are bytes to it. The contract is [persistence.proto](src/Xtate.Persistence.Server/Protos/persistence.proto); a client compiles the same file.
+A storage has a partition, a key and, if the host wants to remove a part of the partition as a whole, a section between them. It holds pairs.
+The library does not know who may use what: it asks the application by two events. It
+knows nothing of the engine either: what a partition stands for is the business of the application, and names and values are bytes. The contract is
+[persistence.proto](src/Xtate.Persistence.Server/Protos/persistence.proto); the client
+[Xtate.Persistence.Client](https://github.com/TSSArt/Xtate.Persistence.Client) has a copy of it.
 
 ## Installation
 
@@ -30,20 +33,14 @@ builder.Services.AddPersistenceServer(events =>
 	{
 		if (await FindHost(context.Bearer, context.CancellationToken) is { } host)
 		{
-			context.Accept(host.Tenant, host.Name);
+			context.Accept(host.Name, host.Tenant);
 		}
 	};
-	events.OnSession = async context =>
+	events.OnPartition = async context =>
 	{
-		var answer = await WhoHas(context.SessionId, context.CancellationToken);
-
-		if (answer.Tenant == context.Tenant && answer.Host == context.Host)
+		if (await MayUse(context.Host, context.Partition, context.CancellationToken))
 		{
-			context.Open(answer.RootSessionId, answer.TreeId);
-		}
-		else
-		{
-			context.Refuse();
+			context.Allow();
 		}
 	};
 });
@@ -53,7 +50,7 @@ app.MapPersistenceServer();
 app.Run();
 ```
 
-`FindHost` and `WhoHas` are the application's, for example questions to a central repository. The services of the application are in
+`FindHost` and `MayUse` are the application's, for example questions to a central repository. The services of the application are in
 `context.HttpContext.RequestServices`.
 
 gRPC needs HTTP/2: without TLS the endpoint of Kestrel takes HTTP/2 only (`Protocols: Http2`). Give hosts on other machines `https`, because
@@ -65,15 +62,18 @@ Both handlers are required: without one the application does not start.
 
 | Event | Asked | The handler answers |
 | --- | --- | --- |
-| `OnBearer` | At the start of every call, before the server reads what the call brings | `Accept(tenant, host)`: whose token it is |
-| `OnSession` | At every read; at a write or a removal when the tree is not open for the host | `Open(rootSessionId, treeId)`: the host has the tree. A later tree with the same root needs another id. `Refuse(ownerAddress)`: it has not |
+| `OnBearer` | At the start of every call, before the server reads what the call brings | `Accept(host, tenantId)`: who calls, and whose data it uses |
+| `OnPartition` | Once in every call: at a read before it, at a write after all of it arrived, at a removal when there is something to remove | `Allow()`: the host may use the partition now. `Refuse(ownerAddress)`: it may not, and who may, when that is known |
 
-- **No answer is a refusal,** and so is a call without exactly one bearer token: `UNAUTHENTICATED` after `OnBearer`, `FAILED_PRECONDITION` after
-  `OnSession`.
+- **No answer is a refusal:** `UNAUTHENTICATED` after `OnBearer`, `FAILED_PRECONDITION` after `OnPartition`.
+- **The bearer token and the tenant are optional for a host, and the application decides whether it needs them.** `OnBearer` is asked without them too:
+  `Bearer` and `TenantId` are `null` then. An application that accepts everybody has a server that is open to everybody.
+- **A malformed or repeated token or tenant** is refused with `UNAUTHENTICATED`, and nobody is asked.
+- **The tenant a host names is only its claim.** What separates the data is the tenant in `Accept`: the same partition of two tenants is two
+  partitions, and `null` is the data of no tenant. A host that names another tenant than the accepted one is refused.
 - **A handler that throws** ends the call with `UNAVAILABLE`, which the host may repeat. The exception is logged and not sent to the host.
-- **The right is one for the whole tree:** a host that may read may write.
-- **The server remembers no answer of `OnBearer`.** An application that asks somebody else about a token decides itself how long an answer is good.
-- **`OnSession` may be asked again in the same call,** when the tree changed in the meantime.
+- **A host that may read a partition may write it.**
+- **The server remembers no answer.** An application that asks somebody else about a token decides itself how long an answer is good.
 - **The time of `OnBearer` is for the handler to limit:** the minute of a call begins after it, and its token is cancelled only when the host gives up.
 - **The token is a secret.** The server writes it to no log record; a handler must not either.
 - `MapPersistenceServer` returns the convention builder of the endpoint. An application that authorizes its endpoints adds its own policy
@@ -99,15 +99,15 @@ await app.Services.GetRequiredService<PersistenceDatabase>().Migrate(migrator, r
 
 | Term | Means |
 | --- | --- |
-| Storage | The pairs under one key of one state machine |
+| Storage | The pairs under one key of a partition, or of a section in it |
+| Partition | What a host may use as a whole or not at all, for example all that a tree of state machines keeps |
+| Section | A part of a partition that can be removed apart, for example what one invoked state machine keeps. `OnPartition` does not tell it: who may use the partition may use its sections |
+| Tenant | Whose partitions they are. Nobody sees those of another one |
 | Pair | A name and a value, both bytes. A pair with an empty value does not exist |
 | Check point | A set of changes that is written as a whole; it has an id |
-| Tree | A root state machine with all it invoked. A host has a tree as a whole |
-| Tree id | The id the application gave the tree. The next tree with the same root has another one |
-| Writer | The host a tree is open for: the one the application allowed to open it last |
 
-
-A host has a name here, in `tree.host`: the one the application gave it in `OnBearer`.
+The database has the dates of a storage: `created_at`, and `updated_at` of its last check point. A state machine that waits writes nothing, so an
+old date alone is no sign that nobody needs the storage.
 
 ## Rules
 
@@ -115,24 +115,21 @@ A host has a name here, in `tree.host`: the one the application gave it in `OnBe
 - **A storage remembers the id of its last check point.** A write names the check points it may follow: the last one the host knows
   of and its attempts without an answer. The last one of the storage must be among them, otherwise somebody else wrote, and
   nothing is written.
-- **Every read asks the application** who has the tree. When it is the caller, the tree is open for it from then on, and for nobody
-  else; otherwise the call is refused. Writes and removals of the writer ask nobody; those of any other host ask as a read does.
-- **What an earlier tree with the same root left is deleted** when the application names another tree id: its removal did not arrive.
-- **What the earlier writer wrote is in what the next one reads:** the tree changes its writer only between two check points.
-- **A host that lost its tree may write until the next host opens its first storage,** because nobody asked yet. What it wrote is read then.
-- **What is not known is removed already:** a removal of a state machine the server does not know asks nobody.
-- **An old answer never replaces a newer one.** The answer of the application may be out of date when it arrives. So the row of a tree has a
-  version: each answer that is taken renews it. The server reads the version, asks, and changes the host only when the version is still
-  the same; otherwise it asks again.
+- **A host that loses a partition** is refused at its next call. One whose call was allowed a moment before may still write. Then the rule
+  above holds: when the next host has read already, the first of the two check points wins and the other one is refused with `ABORTED`.
+  That is so for each storage alone: of several storages in the partition one may be left by the earlier host and another one by the next.
+- **A removal** takes one storage, a section, or the partition with all its sections. A storage without a section is in the partition itself; to
+  remove all of those alone, name each key.
+- **What is not there is removed already:** its removal asks nobody. So a host the application accepts can find out that a partition of its
+  tenant does not exist.
 
 ## Who is responsible for what
 
 | Object | Responsibility |
 | --- | --- |
-| `PersistenceServerEvents`, `BearerContext`, `SessionContext` | The two questions, and what the application may answer |
-| `AccessQuestions` | Reads the token and asks the application; without a clear answer the call is refused |
+| `PersistenceServerEvents`, `BearerContext`, `PartitionContext` | The two questions, and what the application may answer |
+| `AccessQuestions` | Reads the token and the tenant and asks the application; without a clear answer the call is refused |
 | `PersistenceEndpoint` | The gRPC calls: checks what comes in, limits the time and the memory, turns a refusal into a status |
-| `TreeWriters` | Which host a tree is open for |
 | `PairStore` | The pairs and the check points in the database |
 | `CheckPoint`, `CheckPointChanges` | What one write brings, and the net change of it |
 | `PersistenceDatabase` | The tables: creates them and knows whether they are those of this version |
@@ -144,16 +141,16 @@ They are constants, no settings.
 | What | At most |
 | --- | --- |
 | A check point | 64 MiB |
-| A name of a pair; a key of a storage; a session id | 2048 bytes; 64 characters; 512 characters |
+| A name of a pair; a key of a storage; a section; a partition | 2048 bytes; 64 characters; 512 characters; 576 characters |
 | A tenant; a name of a host | 128 characters each |
 | A call | 1 minute. The host repeats a check point as a whole |
 | What all hosts together have sent to one instance and not committed | 1 GiB, then `RESOURCE_EXHAUSTED` |
 
 ## What it does not do
 
-- **It deletes nothing by itself.** When the removal of an ended tree never arrives, because the host ended first, its rows stay until the
-  application names another tree with the same root.
-- It gives no list of what it keeps, and nobody can read it but the host that has the tree.
+- **It deletes nothing by itself.** When a removal never arrives, because the host ended first, the rows stay.
+- It does not know what a partition or a section stands for, nor which host wrote it last.
+- It gives no list of what it keeps.
 
 ## Building from source
 
@@ -184,7 +181,6 @@ The log records of this project use the event ids 34000–34999. An id belongs t
 | Ids | Class |
 | --- | --- |
 | 34000–34099 | `AccessQuestions` |
-| 34100–34199 | `TreeWriters` |
 | 34200–34299 | `PairStore` |
 | 34300–34399 | `PersistenceEndpoint` |
 | 34400–34499 | `PersistenceDatabase` |

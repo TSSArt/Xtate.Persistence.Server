@@ -25,15 +25,16 @@ namespace Xtate.Persistence.Server;
 public sealed class PersistenceServerEvents
 {
 	/// <summary>
-	///     Whose bearer token it is: the handler checks it and calls <see cref="BearerContext.Accept" />. Asked at the start of
-	///     every call, before anything of its content is read; the server remembers no answer.
+	///     Who calls: the handler checks the bearer token and the tenant, or that one is missing, and calls
+	///     <see cref="BearerContext.Accept" />. Asked at the start of every call, before anything of its content is read; the
+	///     server remembers no answer.
 	/// </summary>
 	public Func<BearerContext, Task>? OnBearer { get; set; }
 
 	/// <summary>
-	///     Whether the host may read and write what a state machine keeps: the handler calls <see cref="SessionContext.Open" />
-	///     or <see cref="SessionContext.Refuse" />. Asked at every read, and at a write or a removal only when the tree of the
-	///     state machine is not open for the host. It may be asked again in the same call.
+	///     Whether the host may use a partition now: the handler calls <see cref="PartitionContext.Allow" /> or
+	///     <see cref="PartitionContext.Refuse" />. Asked once in every call, at a write after all of it
+	///     arrived; not at the removal of what is not there.
 	/// </summary>
-	public Func<SessionContext, Task>? OnSession { get; set; }
+	public Func<PartitionContext, Task>? OnPartition { get; set; }
 }

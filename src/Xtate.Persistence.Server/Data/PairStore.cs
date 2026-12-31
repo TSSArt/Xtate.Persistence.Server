@@ -22,14 +22,13 @@ using Npgsql;
 namespace Xtate.Persistence.Server;
 
 /// <summary>
-///     The pairs of the storages. Every call checks in its own transaction that the tree is open for the host, so what
-///     one host wrote before another one takes the tree over is there for the other one, and nothing comes later. Every
-///     transaction locks the tree first, then the storage.
+///     The pairs of the storages. That the caller may use the partition is decided before. What is guarded here is the
+///     order of the check points: one that does not follow the last one is not written. A caller sees its tenant only.
 /// </summary>
 internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<PairStore> logger)
 {
-	/// <returns>The storage as it is now; <c>null</c>: the tree is not open for the host.</returns>
-	public async Task<StorageSnapshot?> Read(Caller caller, string sessionId, string key, CancellationToken token)
+	/// <summary>The storage as it is now.</summary>
+	public async Task<StorageSnapshot> Read(Caller caller, string partition, string? section, string key, CancellationToken token)
 	{
 		var connection = await dataSource.OpenConnectionAsync(token);
 		NpgsqlTransaction? transaction = null;
@@ -40,18 +39,10 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 			// One snapshot for all: nobody waits for a host that reads slowly.
 			transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
 
-			var rows = await transaction.Command(
-				@"select s.id, s.check_point from machine m
-				  join tree t on t.tenant_id = m.tenant_id and t.root_id = m.root_id
-				  left join storage s on s.tenant_id = m.tenant_id and s.session_id = m.session_id and s.key = @key
-				  where m.tenant_id = @tenant and m.session_id = @session and t.host = @host",
-				(@"tenant", caller.Tenant), (@"session", sessionId), (@"key", key), (@"host", caller.Name)).Read(
-				static reader => (Id: reader.GetFieldValue<long?>(0), CheckPoint: reader.GetFieldValue<Guid?>(1)), token);
+			var rows = await transaction.Command(@"select id, check_point from storage where tenant_id = @tenant and partition = @partition and section = @section and key = @key", (@"tenant", TenantOf(caller)), (@"partition", partition), (@"section", SectionOf(section)), (@"key", key))
+										.Read(static reader => (Id: reader.GetInt64(0), CheckPoint: reader.GetGuid(1)), token);
 
-			if (rows.Count > 0)
-			{
-				snapshot = new StorageSnapshot(transaction, rows[0].Id, rows[0].CheckPoint ?? CheckPoint.None);
-			}
+			snapshot = rows.Count > 0 ? new StorageSnapshot(transaction, rows[0].Id, rows[0].CheckPoint) : new StorageSnapshot(transaction, storageId: null, CheckPoint.None);
 
 			return snapshot;
 		}
@@ -70,28 +61,25 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 	}
 
 	/// <summary>Writes the check point as a whole, or nothing.</summary>
-	public async Task<WriteOutcome> Write(Caller caller,
-										  string sessionId,
-										  string key,
-										  CheckPoint checkPoint,
-										  CheckPointChanges changes,
-										  CancellationToken token)
+	/// <returns><c>false</c>: the storage has a last check point this one may not follow, somebody else wrote.</returns>
+	public async Task<bool> Write(Caller caller,
+								  string partition,
+								  string? section,
+								  string key,
+								  CheckPoint checkPoint,
+								  CheckPointChanges changes,
+								  CancellationToken token)
 	{
 		await using var connection = await dataSource.OpenConnectionAsync(token);
 		await using var transaction = await connection.BeginTransactionAsync(token);
 
-		if (await TreeWriters.IsOpen(transaction, caller, sessionId, token) is not true)
-		{
-			return WriteOutcome.NotOpen;
-		}
-
-		var (storageId, last) = await LockStorage(transaction, caller, sessionId, key, token);
+		var (storageId, last) = await LockStorage(transaction, caller, partition, section, key, token);
 
 		if (!checkPoint.MayFollow(last))
 		{
-			LogAnotherWriter(logger, caller.Name, sessionId, key, last);
+			LogAnotherWriter(logger, caller.Name, caller.TenantId, partition, section, key, last);
 
-			return WriteOutcome.AnotherWriter;
+			return false;
 		}
 
 		if (changes.RemovedRanges is { Firsts.Length: > 0 } removed)
@@ -115,63 +103,79 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 				(@"storage", storageId), (@"names", set.Names), (@"values", set.Values)).Execute(token);
 		}
 
-		await transaction.Command(@"update storage set check_point = @checkPoint where id = @storage", (@"storage", storageId), (@"checkPoint", checkPoint.Id)).Execute(token);
+		await transaction.Command(@"update storage set check_point = @checkPoint, updated_at = now() where id = @storage", (@"storage", storageId), (@"checkPoint", checkPoint.Id)).Execute(token);
 		await transaction.CommitAsync(token);
 
-		return WriteOutcome.Written;
+		return true;
 	}
 
-	/// <summary>
-	///     Removes the storage; without a <paramref name="key" /> all of the state machine, and with a root its whole tree.
-	/// </summary>
-	/// <returns><c>false</c>: the tree is not open for the host. What is not known is removed already.</returns>
-	public async Task<bool> Remove(Caller caller, string sessionId, string? key, CancellationToken token)
+	/// <summary>Whether there is anything that <see cref="Remove" /> would remove.</summary>
+	public async Task<bool> Has(Caller caller, string partition, string? section, string? key, CancellationToken token)
 	{
 		await using var connection = await dataSource.OpenConnectionAsync(token);
 		await using var transaction = await connection.BeginTransactionAsync(token);
 
-		// The writes of the tree hold it shared: none of them is under way while its row goes.
-		await transaction.Command(@"select from tree where tenant_id = @tenant and root_id = @session for update", (@"tenant", caller.Tenant), (@"session", sessionId)).Execute(token);
+		var (condition, parameters) = Matching(caller, partition, section, key);
 
-		if (await TreeWriters.IsOpen(transaction, caller, sessionId, token) is not { } isOpen)
+		return await transaction.Command(@$"select exists (select from storage where {condition})", parameters).Scalar(token) is true;
+	}
+
+	/// <summary>
+	///     Removes the storage; without a <paramref name="key" /> all of the section, and without a
+	///     <paramref name="section" /> too all of the partition with its sections.
+	/// </summary>
+	public async Task Remove(Caller caller, string partition, string? section, string? key, CancellationToken token)
+	{
+		await using var connection = await dataSource.OpenConnectionAsync(token);
+		await using var transaction = await connection.BeginTransactionAsync(token);
+
+		var (condition, parameters) = Matching(caller, partition, section, key);
+		var count = await transaction.Command(@$"delete from storage where {condition}", parameters).Execute(token);
+		await transaction.CommitAsync(token);
+
+		LogRemoved(logger, caller.Name, caller.TenantId, key ?? @"*", partition, section, count);
+	}
+
+	/// <summary>What the database has for the tenant: a unique key takes no null.</summary>
+	private static string TenantOf(Caller caller) => caller.TenantId ?? string.Empty;
+
+	/// <summary>What the database has for a storage in the partition itself.</summary>
+	private static string SectionOf(string? section) => section ?? string.Empty;
+
+	/// <summary>The storages a removal is about: one, those of a section, or those of the partition.</summary>
+	private static (string Condition, (string, object?)[] Parameters) Matching(Caller caller, string partition, string? section, string? key)
+	{
+		var condition = @"tenant_id = @tenant and partition = @partition";
+		List<(string, object?)> parameters = [(@"tenant", TenantOf(caller)), (@"partition", partition)];
+
+		if (section is not null || key is not null)
 		{
-			return true;
+			condition += @" and section = @section";
+			parameters.Add((@"section", SectionOf(section)));
 		}
-
-		if (!isOpen)
-		{
-			return false;
-		}
-
-		(string, object?)[] parameters = [(@"tenant", caller.Tenant), (@"session", sessionId), (@"key", key)];
 
 		if (key is not null)
 		{
-			await transaction.Command(@"delete from storage where tenant_id = @tenant and session_id = @session and key = @key", parameters).Execute(token);
-		}
-		else if (await transaction.Command(@"delete from tree where tenant_id = @tenant and root_id = @session", parameters[..2]).Execute(token) == 0)
-		{
-			await transaction.Command(@"delete from machine where tenant_id = @tenant and session_id = @session", parameters[..2]).Execute(token);
+			condition += @" and key = @key";
+			parameters.Add((@"key", key));
 		}
 
-		await transaction.CommitAsync(token);
-		LogRemoved(logger, caller.Name, key ?? @"*", sessionId);
-
-		return true;
+		return (condition, [.. parameters]);
 	}
 
 	/// <summary>The storage, locked until the transaction ends. A new one is there only when the transaction is committed.</summary>
 	private static async Task<(long Id, Guid CheckPoint)> LockStorage(NpgsqlTransaction transaction,
 																	 Caller caller,
-																	 string sessionId,
+																	 string partition,
+																	 string? section,
 																	 string key,
 																	 CancellationToken token)
 	{
-		(string, object?)[] parameters = [(@"tenant", caller.Tenant), (@"session", sessionId), (@"key", key), (@"none", CheckPoint.None)];
+		(string, object?)[] parameters = [(@"tenant", TenantOf(caller)), (@"partition", partition), (@"section", SectionOf(section)), (@"key", key), (@"none", CheckPoint.None)];
 
 		while (true)
 		{
-			var rows = await transaction.Command(@"select id, check_point from storage where tenant_id = @tenant and session_id = @session and key = @key for update", parameters[..3])
+			var rows = await transaction.Command(@"select id, check_point from storage where tenant_id = @tenant and partition = @partition and section = @section and key = @key for update", parameters[..4])
 										.Read(static reader => (reader.GetInt64(0), reader.GetGuid(1)), token);
 
 			if (rows.Count > 0)
@@ -179,19 +183,27 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 				return rows[0];
 			}
 
-			await transaction.Command(@"insert into storage (tenant_id, session_id, key, check_point) values (@tenant, @session, @key, @none) on conflict do nothing", parameters).Execute(token);
+			await transaction.Command(@"insert into storage (tenant_id, partition, section, key, check_point) values (@tenant, @partition, @section, @key, @none) on conflict do nothing", parameters).Execute(token);
 		}
 	}
 
 	[LoggerMessage(
 		EventId = 34201, Level = LogLevel.Error,
-		Message = "The host {Host} writes the storage {Key} of the state machine {ScxmlSessionId}, but its last check point {CheckPoint} is none the host knows: the write is refused.")]
+		Message = "The host {Host} writes the storage {Key} of the section {Section} of the partition {Partition} of the tenant {Tenant}, but its last check point {CheckPoint} is none the host knows: the write is refused.")]
 	private static partial void LogAnotherWriter(ILogger logger,
 												 string host,
-												 string scxmlSessionId,
+												 string? tenant,
+												 string partition,
+												 string? section,
 												 string key,
 												 Guid checkPoint);
 
-	[LoggerMessage(EventId = 34202, Level = LogLevel.Debug, Message = "The host {Host} removed the storage {Key} of the state machine {ScxmlSessionId}.")]
-	private static partial void LogRemoved(ILogger logger, string host, string key, string scxmlSessionId);
+	[LoggerMessage(EventId = 34202, Level = LogLevel.Debug, Message = "The host {Host} removed the storage {Key} of the section {Section} of the partition {Partition} of the tenant {Tenant}: {Count} were there.")]
+	private static partial void LogRemoved(ILogger logger,
+										   string host,
+										   string? tenant,
+										   string key,
+										   string partition,
+										   string? section,
+										   int count);
 }

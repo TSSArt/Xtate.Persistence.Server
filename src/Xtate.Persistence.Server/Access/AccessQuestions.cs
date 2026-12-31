@@ -16,7 +16,6 @@
 // along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
 using System.Buffers;
-using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using Grpc.Core;
 using Microsoft.AspNetCore.Http;
@@ -28,9 +27,15 @@ namespace Xtate.Persistence.Server;
 /// <summary>
 ///     Asks the application who calls and what the caller may use. Without a clear answer the call is refused.
 /// </summary>
-internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer, Func<SessionContext, Task> onSession, ILogger<AccessQuestions> logger)
+internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer, Func<PartitionContext, Task> onPartition, ILogger<AccessQuestions> logger)
 {
 	private const string BearerPrefix = @"Bearer ";
+
+	/// <summary>The header with the tenant the host says it works for.</summary>
+	private const string TenantIdHeader = @"tenant-id";
+
+	/// <summary>The trailer with the address of the host that may use the partition.</summary>
+	private const string OwnerAddressTrailer = @"owner-address";
 
 	// The b64token of RFC 6750, section 2.1.
 	private static readonly SearchValues<char> TokenCharacters = SearchValues.Create(@"+-./0123456789=ABCDEFGHIJKLMNOPQRSTUVWXYZ_abcdefghijklmnopqrstuvwxyz~");
@@ -44,15 +49,15 @@ internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer
 	/// </summary>
 	public async Task Identify(HttpContext context, RequestDelegate next)
 	{
-		if (!TryReadBearer(context.Request, out var bearer))
+		if (!TryReadBearer(context.Request, out var bearer) || !TryReadTenantId(context.Request, out var tenantId))
 		{
-			LogNoBearer(logger, context.Request.Path.Value, context.Connection.RemoteIpAddress);
+			LogMalformed(logger, context.Request.Path.Value, context.Connection.RemoteIpAddress);
 			Refuse(context);
 
 			return;
 		}
 
-		var question = new BearerContext(context, bearer);
+		var question = new BearerContext(context, bearer, tenantId);
 
 		try
 		{
@@ -74,29 +79,44 @@ internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer
 			return;
 		}
 
+		if (tenantId is not null && tenantId != caller.TenantId)
+		{
+			LogAnotherTenant(logger, caller.Name, context.Request.Path.Value);
+			Refuse(context);
+
+			return;
+		}
+
 		context.Features.Set(caller);
 
 		await next(context);
 	}
 
-	/// <summary>In which tree the state machine is, when the host may use it.</summary>
-	/// <exception cref="RpcException">The application has no answer now.</exception>
-	public async Task<SessionContext> Ask(Caller caller, string sessionId, CancellationToken token)
+	/// <summary>Returns only when the host may use the partition.</summary>
+	/// <exception cref="RpcException">It may not, or the application has no answer now.</exception>
+	public async Task RequireAllowed(Caller caller, string partition, CancellationToken token)
 	{
-		var question = new SessionContext(caller, sessionId, token);
+		var question = new PartitionContext(caller, partition, token);
 
 		try
 		{
-			await onSession(question);
+			await onPartition(question);
 		}
 		catch (Exception ex) when (!token.IsCancellationRequested)
 		{
-			LogNoAnswerAboutSession(logger, ex, caller.Name, sessionId);
+			LogNoAnswerAboutPartition(logger, ex, caller.Name, caller.TenantId, partition);
 
 			throw new RpcException(new Status(StatusCode.Unavailable, Resources.ErrorMessage_AccessIsNotKnown));
 		}
 
-		return question;
+		if (!question.IsAllowed)
+		{
+			LogPartitionRefused(logger, caller.Name, caller.TenantId, partition, question.OwnerAddress);
+
+			Metadata trailers = question.OwnerAddress is { } address ? new Metadata { { OwnerAddressTrailer, address } } : [];
+
+			throw new RpcException(new Status(StatusCode.FailedPrecondition, Resources.ErrorMessage_PartitionIsRefused), trailers);
+		}
 	}
 
 	private static void Refuse(HttpContext context)
@@ -105,9 +125,17 @@ internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer
 		context.Response.Headers.WWWAuthenticate = @"Bearer";
 	}
 
-	private static bool TryReadBearer(HttpRequest request, [NotNullWhen(true)] out string? bearer)
+	/// <returns><c>false</c>: what is there is not exactly one bearer token.</returns>
+	private static bool TryReadBearer(HttpRequest request, out string? bearer)
 	{
-		if (request.Headers.Authorization is [{ } header] && header.Length > BearerPrefix.Length && header.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase) &&
+		bearer = null;
+
+		if (request.Headers.Authorization is not { Count: > 0 } headers)
+		{
+			return true;
+		}
+
+		if (headers is [{ } header] && header.Length > BearerPrefix.Length && header.StartsWith(BearerPrefix, StringComparison.OrdinalIgnoreCase) &&
 			!header.AsSpan(BearerPrefix.Length).ContainsAnyExcept(TokenCharacters))
 		{
 			bearer = header[BearerPrefix.Length..];
@@ -115,22 +143,46 @@ internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer
 			return true;
 		}
 
-		bearer = null;
+		return false;
+	}
+
+	/// <returns><c>false</c>: what is there is not exactly one tenant of printable ASCII characters.</returns>
+	private static bool TryReadTenantId(HttpRequest request, out string? tenantId)
+	{
+		tenantId = null;
+
+		if (!request.Headers.TryGetValue(TenantIdHeader, out var headers))
+		{
+			return true;
+		}
+
+		if (headers is [{ } header] && Identifier.IsValid(header, Identifier.MaxNameLength) && !header.AsSpan().ContainsAnyExceptInRange(lowInclusive: '!', highInclusive: '~'))
+		{
+			tenantId = header;
+
+			return true;
+		}
 
 		return false;
 	}
 
-	[LoggerMessage(EventId = 34001, Level = LogLevel.Warning, Message = "The call {Path} from {RemoteAddress} is refused: it does not have exactly one bearer token.")]
-	private static partial void LogNoBearer(ILogger logger, string? path, IPAddress? remoteAddress);
+	[LoggerMessage(EventId = 34001, Level = LogLevel.Warning, Message = "The call {Path} from {RemoteAddress} is refused: its bearer token or its tenant id is malformed, or it has several.")]
+	private static partial void LogMalformed(ILogger logger, string? path, IPAddress? remoteAddress);
 
-	[LoggerMessage(EventId = 34002, Level = LogLevel.Warning, Message = "The call {Path} from {RemoteAddress} is refused: the application does not accept its bearer token.")]
+	[LoggerMessage(EventId = 34002, Level = LogLevel.Warning, Message = "The call {Path} from {RemoteAddress} is refused: the application does not accept its bearer token and its tenant id.")]
 	private static partial void LogStranger(ILogger logger, string? path, IPAddress? remoteAddress);
 
-	[LoggerMessage(EventId = 34003, Level = LogLevel.Warning, Message = "Whose bearer token a call from {RemoteAddress} has is not known, the application failed to say it: the call is refused for now.")]
+	[LoggerMessage(EventId = 34003, Level = LogLevel.Warning, Message = "Who makes a call from {RemoteAddress} is not known, the application failed to say it: the call is refused for now.")]
 	private static partial void LogNoAnswerAboutBearer(ILogger logger, Exception exception, IPAddress? remoteAddress);
 
 	[LoggerMessage(
 		EventId = 34004, Level = LogLevel.Warning,
-		Message = "Whether the host {Host} may use the state machine {ScxmlSessionId} is not known, the application failed to say it: the call is refused for now.")]
-	private static partial void LogNoAnswerAboutSession(ILogger logger, Exception exception, string host, string scxmlSessionId);
+		Message = "Whether the host {Host} may use the partition {Partition} of the tenant {Tenant} is not known, the application failed to say it: the call is refused for now.")]
+	private static partial void LogNoAnswerAboutPartition(ILogger logger, Exception exception, string host, string? tenant, string partition);
+
+	[LoggerMessage(EventId = 34005, Level = LogLevel.Warning, Message = "The host {Host} may not use the partition {Partition} of the tenant {Tenant}: the owner is {Owner}.")]
+	private static partial void LogPartitionRefused(ILogger logger, string host, string? tenant, string partition, string? owner);
+
+	[LoggerMessage(EventId = 34006, Level = LogLevel.Warning, Message = "The call {Path} of the host {Host} is refused: it names another tenant than the one the application accepts.")]
+	private static partial void LogAnotherTenant(ILogger logger, string host, string? path);
 }
