@@ -1,0 +1,37 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<Import Condition="'$(Version)'==''" Project="..\..\Version.props" />
+
+	<PropertyGroup>
+		<TargetFrameworks>net11.0;net10.0</TargetFrameworks>
+		<PackageId>Xtate.Persistence.Server</PackageId>
+		<RepositoryUrl>https://github.com/TSSArt/Xtate.Persistence.Server</RepositoryUrl>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<FrameworkReference Include="Microsoft.AspNetCore.App" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<PackageReference Include="Xtate.SharedContent" PrivateAssets="all" />
+		<PackageReference Include="Google.Protobuf" />
+		<PackageReference Include="Grpc.AspNetCore.Server" />
+		<PackageReference Include="Grpc.Tools" PrivateAssets="all" />
+		<PackageReference Include="Npgsql" />
+	</ItemGroup>
+
+	<!-- The contract. A client compiles the same file. -->
+	<ItemGroup>
+		<Protobuf Include="Protos\persistence.proto" GrpcServices="Server" Access="Internal" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<EmbeddedResource Include="Scripts\*.sql" LogicalName="sql/%(Filename)%(Extension)" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<Compile Update="Properties\Resources.Designer.cs" DesignTime="True" AutoGen="True" DependentUpon="Resources.resx" />
+		<EmbeddedResource Update="Properties\Resources.resx" Generator="ResXFileCodeGenerator" LastGenOutput="Resources.Designer.cs" CustomToolNamespace="Xtate.Persistence.Server" SubType="Designer" />
+	</ItemGroup>
+
+</Project>

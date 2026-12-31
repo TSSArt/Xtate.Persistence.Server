@@ -1,0 +1,78 @@
+// How a host reads and writes what its state machines keep. The rules are in the README of Xtate.Persistence.Server.
+syntax = "proto3";
+
+package xtate.persistence;
+
+option csharp_namespace = "Xtate.Persistence.Protocol";
+
+// The host is known by its bearer token, in the header "authorization". Every call may end with
+//   UNAUTHENTICATED:     the token belongs to no host;
+//   INVALID_ARGUMENT:    a value is missing or out of its range;
+//   FAILED_PRECONDITION: another host has the state machine; the trailer "owner-address" names it when it is known;
+//   UNAVAILABLE:         whose token it is, or whether the host may have the state machine, cannot be found out now;
+//   DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED: the server gave the call up, which it may do at any time; the host may repeat it.
+service Persistence {
+	// All pairs of the storage as they are after its last check point.
+	rpc Read (StorageId) returns (stream ReadPart);
+
+	// One check point: a start, any number of changes, a commit. Without the commit nothing is written.
+	// ABORTED: the last check point is none of those the commit may follow; somebody else wrote.
+	rpc Write (stream WritePart) returns (Done);
+
+	// Removes a storage, or all of the state machine, and with a root its whole tree. What is not there is removed already.
+	rpc Remove (RemoveRequest) returns (Done);
+}
+
+message StorageId {
+	string session_id = 1;
+	string key = 2;
+}
+
+message Pair {
+	bytes name = 1;
+	// Never empty in an answer: a pair with an empty value does not exist, and setting one removes the pair.
+	bytes value = 2;
+}
+
+message ReadPart {
+	// In the first part only: 16 bytes; empty when nothing was ever written.
+	bytes check_point = 1;
+	repeated Pair pairs = 2;
+}
+
+message Change {
+	oneof kind {
+		Pair set = 1;
+		// The prefix of the names; empty: all pairs.
+		bytes remove_all = 2;
+	}
+}
+
+message Changes {
+	repeated Change items = 1;
+}
+
+message Commit {
+	// The id of this check point, 16 bytes. Every attempt has one of its own.
+	bytes check_point = 1;
+	// The check points this one may follow: the last one known to be written, and every later attempt that got no answer. An
+	// empty one: nothing was ever written.
+	repeated bytes after = 2;
+}
+
+message WritePart {
+	oneof kind {
+		StorageId start = 1;
+		Changes changes = 2;
+		Commit commit = 3;
+	}
+}
+
+message RemoveRequest {
+	string session_id = 1;
+	// Not set: all storages of the state machine.
+	optional string key = 2;
+}
+
+message Done {
+}
