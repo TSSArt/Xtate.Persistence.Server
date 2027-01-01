@@ -189,17 +189,13 @@ public class StorageTest
 	{
 		await using var server = await StartWithRoot();
 		await server.A.Read(Root);
+
+		var isLimited = server.Clock.NextTimer(TimeSpan.FromMinutes(1));
 		using var call = await server.A.Begin(Root, Set(name: "a", value: "1"));
-		var response = call.ResponseAsync;
+		await isLimited;
+		server.Clock.Advance(TimeSpan.FromMinutes(1));
 
-		// The timer of the wait may begin after the clock moved: it is moved until it fires.
-		while (!response.IsCompleted)
-		{
-			server.Clock.Advance(TimeSpan.FromMinutes(1));
-			await Task.Yield();
-		}
-
-		Assert.AreEqual((StatusCode.DeadlineExceeded, null), await Refusal(() => response));
+		Assert.AreEqual((StatusCode.DeadlineExceeded, null), await Refusal(() => call.ResponseAsync));
 	}
 
 	[TestMethod]

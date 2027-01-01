@@ -25,7 +25,6 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Server.Kestrel.Core;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
-using Microsoft.Extensions.Time.Testing;
 
 namespace Xtate.Persistence.Server.Test;
 
@@ -36,7 +35,7 @@ internal sealed class TestServer : IAsyncDisposable
 
 	private readonly TestDatabase _database;
 
-	private TestServer(TestDatabase database, WebApplication app, TestAccess access, FakeTimeProvider clock, TestLog log)
+	private TestServer(TestDatabase database, WebApplication app, TestAccess access, TestClock clock, TestLog log)
 	{
 		_database = database;
 		_app = app;
@@ -49,7 +48,7 @@ internal sealed class TestServer : IAsyncDisposable
 
 	public TestAccess Access { get; }
 
-	public FakeTimeProvider Clock { get; }
+	public TestClock Clock { get; }
 
 	public TestLog Log { get; }
 
@@ -77,7 +76,7 @@ internal sealed class TestServer : IAsyncDisposable
 	{
 		var database = await TestDatabase.Create();
 		var access = new TestAccess();
-		var clock = new FakeTimeProvider(new DateTimeOffset(year: 2026, month: 12, day: 30, hour: 12, minute: 0, second: 0, TimeSpan.Zero));
+		var clock = new TestClock(new DateTimeOffset(year: 2026, month: 12, day: 30, hour: 12, minute: 0, second: 0, TimeSpan.Zero));
 		var log = new TestLog();
 
 		var builder = WebApplication.CreateBuilder();
