@@ -93,19 +93,18 @@ internal sealed class TestHostClient : IDisposable
 		var checkPoint = Guid.NewGuid();
 		using var call = _client.Write(_headers);
 
-		try
+		// The server may refuse the call while it is still sent: only the response has the status, the write under way is
+		// cancelled or never ends.
+		_ = SendAll();
+		await call.ResponseAsync;
+
+		return checkPoint;
+
+		async Task SendAll()
 		{
 			await Send(call, storage, changes);
 			await Commit(call, checkPoint, after);
 		}
-		catch (Exception)
-		{
-			// The server may refuse the call while it is still sent: only the response has the status, the write is just cancelled.
-		}
-
-		await call.ResponseAsync;
-
-		return checkPoint;
 	}
 
 	/// <summary>Sends everything but the commit.</summary>

@@ -146,25 +146,21 @@ public class StorageTest
 		var value = ByteString.CopyFrom(new byte[1024 * 1024]);
 		using var call = await server.A.Begin(Root);
 
-		var refusal = await Refusal(async () =>
-									{
-										try
-										{
-											for (var i = 0; i < 65; i++)
-											{
-												await call.RequestStream.WriteAsync(new WritePart { Changes = new Changes { Items = { Set(ByteString.CopyFromUtf8("n" + i), value) } } });
-											}
-										}
-										catch (Exception)
-										{
-											// The server ended the call: its status says why.
-										}
+		// The server ends the call while it is still sent: its status says why, the write under way is cancelled or never ends.
+		_ = SendTooMuch();
 
-										await call.ResponseAsync;
-									});
-
-		Assert.AreEqual((StatusCode.InvalidArgument, null), refusal);
+		Assert.AreEqual((StatusCode.InvalidArgument, null), await Refusal(() => call.ResponseAsync));
 		Assert.AreEqual(expected: 0, await server.Count("storage"));
+
+		return;
+
+		async Task SendTooMuch()
+		{
+			for (var i = 0; i < 65; i++)
+			{
+				await call.RequestStream.WriteAsync(new WritePart { Changes = new Changes { Items = { Set(ByteString.CopyFromUtf8("n" + i), value) } } });
+			}
+		}
 	}
 
 	[TestMethod]

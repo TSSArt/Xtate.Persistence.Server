@@ -162,9 +162,10 @@ dotnet build Xtate.Persistence.Server.sln
 dotnet test Xtate.Persistence.Server.sln
 ```
 
-The tests need a PostgreSQL: `XTXDB_PERSISTENCE_MIGRATOR` holds the connection string of a user that may create a schema,
-`XTXDB_PERSISTENCE_RUNTIME` that of a restricted one. Each test makes a schema `xs_<random>` and drops it. Without the two the tests of the
-database are inconclusive.
+The tests need an installed PostgreSQL (`winget install PostgreSQL.PostgreSQL.19`) and nothing else: no service, database, role or variable.
+`TestPostgres` finds its programs in `PATH` or in the usual directories and starts a server for the run, with its data in the temporary
+files; the end of the run removes it, and the next run what a killed one left. Each test has a schema `xs_<random>`. Without an
+installed PostgreSQL the tests of the database are inconclusive, which is not a pass.
 
 | Path | Description |
 | --- | --- |

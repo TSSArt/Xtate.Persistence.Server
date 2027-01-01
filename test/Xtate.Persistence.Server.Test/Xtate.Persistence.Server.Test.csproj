@@ -22,7 +22,7 @@
 
 	<!-- The tests call the server as any client does: from the contract. -->
 	<ItemGroup>
-		<Protobuf Include="..\..\src\Xtate.Persistence.Server\Protos\persistence.proto" Link="Protos\persistence.proto" GrpcServices="Client" Access="Internal" />
+		<Protobuf Include="Protos\persistence.proto" GrpcServices="Client" Access="Internal" />
 	</ItemGroup>
 
 	<ItemGroup>

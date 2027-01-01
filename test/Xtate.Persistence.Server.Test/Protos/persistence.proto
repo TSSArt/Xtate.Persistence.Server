@@ -1,0 +1,86 @@
+// How a host reads and writes what its state machines keep. The rules are in the README of Xtate.Persistence.Server.
+syntax = "proto3";
+
+package xtate.persistence;
+
+option csharp_namespace = "Xtate.Persistence.Protocol";
+
+// Two headers of a call say who makes it. A host may leave out each of them; the server decides whether it needs it.
+//   authorization:       "Bearer " and the token of the host;
+//   tenant-id:           the tenant the host works for, 1 to 128 printable ASCII characters without a space. The same partition of
+//                        two tenants is two partitions. A server that knows the tenant of the host refuses any other one.
+// Every call may end with
+//   UNAUTHENTICATED:     the server does not accept the token or the tenant, or needs one that is missing;
+//   INVALID_ARGUMENT:    a value is missing or out of its range;
+//   FAILED_PRECONDITION: the host may not use the partition; the trailer "owner-address" names the host that may, when it is known;
+//   UNAVAILABLE:         whose token it is, or whether the host may use the partition, cannot be found out now;
+//   DEADLINE_EXCEEDED, RESOURCE_EXHAUSTED: the server gave the call up, which it may do at any time; the host may repeat it.
+service Persistence {
+	// All pairs of the storage as they are after its last check point.
+	rpc Read (StorageId) returns (stream ReadPart);
+
+	// One check point: a start, any number of changes, a commit. Without the commit nothing is written.
+	// ABORTED: the last check point is none of those the commit may follow; somebody else wrote.
+	rpc Write (stream WritePart) returns (Done);
+
+	// Removes a storage, or all of a section, or all of the partition. What is not there is removed already.
+	rpc Remove (RemoveRequest) returns (Done);
+}
+
+message StorageId {
+	string partition = 1;
+	// A part of the partition that can be removed apart from the rest. Not set: the storage is in the partition itself.
+	optional string section = 2;
+	string key = 3;
+}
+
+message Pair {
+	bytes name = 1;
+	// Never empty in an answer: a pair with an empty value does not exist, and setting one removes the pair.
+	bytes value = 2;
+}
+
+message ReadPart {
+	// In the first part only: 16 bytes; empty when nothing was ever written.
+	bytes check_point = 1;
+	repeated Pair pairs = 2;
+}
+
+message Change {
+	oneof kind {
+		Pair set = 1;
+		// The prefix of the names; empty: all pairs.
+		bytes remove_all = 2;
+	}
+}
+
+message Changes {
+	repeated Change items = 1;
+}
+
+message Commit {
+	// The id of this check point, 16 bytes. Every attempt has one of its own.
+	bytes check_point = 1;
+	// The check points this one may follow: the last one known to be written, and every later attempt that got no answer. An
+	// empty one: nothing was ever written.
+	repeated bytes after = 2;
+}
+
+message WritePart {
+	oneof kind {
+		StorageId start = 1;
+		Changes changes = 2;
+		Commit commit = 3;
+	}
+}
+
+message RemoveRequest {
+	string partition = 1;
+	// Not set: with a key the storage in the partition itself, without one all of the partition with its sections.
+	optional string section = 2;
+	// Not set: all storages of the section, or of the partition.
+	optional string key = 3;
+}
+
+message Done {
+}

@@ -56,6 +56,6 @@ The tests of the database need the two connection strings of the README; without
 1. Decide whether the change belongs to the library or to the application that answers the events.
 2. Add a focused test; what a host sees is tested through the network with the client of the contract.
 3. Build and test both targets.
-4. After a change of the contract copy it to Xtate.Persistence.Client (`Bundle.proj` of the main repository) and build that too.
+4. Make a change of the contract in every `Protos/persistence.proto`: of the library, its tests and Xtate.Persistence.Client; build that too.
 5. Keep generated files and unrelated existing work untouched.
 6. Update the README when an event, a rule, a limit, a table or an event id changes.
