@@ -91,29 +91,41 @@ internal sealed class TestHostClient : IDisposable
 	private async Task<Guid> Write(StorageId storage, Guid[] after, Change[] changes)
 	{
 		var checkPoint = Guid.NewGuid();
-		using var call = await Begin(storage, changes);
+		using var call = _client.Write(_headers);
 
-		await Commit(call, checkPoint, after);
+		try
+		{
+			await Send(call, storage, changes);
+			await Commit(call, checkPoint, after);
+		}
+		catch (Exception)
+		{
+			// The server may refuse the call while it is still sent: only the response has the status, the write is just cancelled.
+		}
+
 		await call.ResponseAsync;
 
 		return checkPoint;
 	}
 
 	/// <summary>Sends everything but the commit.</summary>
-	public Task<AsyncClientStreamingCall<WritePart, Done>> Begin(string partition, params Change[] changes) => Begin(Id(partition, section: null, key: "ctx"), changes);
-
-	private async Task<AsyncClientStreamingCall<WritePart, Done>> Begin(StorageId storage, Change[] changes)
+	public async Task<AsyncClientStreamingCall<WritePart, Done>> Begin(string partition, params Change[] changes)
 	{
 		var call = _client.Write(_headers);
 
+		await Send(call, Id(partition, section: null, key: "ctx"), changes);
+
+		return call;
+	}
+
+	private static async Task Send(AsyncClientStreamingCall<WritePart, Done> call, StorageId storage, Change[] changes)
+	{
 		await call.RequestStream.WriteAsync(new WritePart { Start = storage });
 
 		foreach (var chunk in changes.Chunk(1000))
 		{
 			await call.RequestStream.WriteAsync(new WritePart { Changes = new Changes { Items = { chunk } } });
 		}
-
-		return call;
 	}
 
 	/// <summary>Sends the commit and ends what is sent.</summary>
