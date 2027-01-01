@@ -48,7 +48,7 @@ internal sealed class StorageSnapshot(NpgsqlTransaction transaction, long? stora
 			yield break;
 		}
 
-		await using var command = transaction.Command(@"select name, value from pair where storage_id = @storage", (@"storage", storageId));
+		await using var command = transaction.Command(sql: @"select name, value from pair where storage_id = @storage", (@"storage", storageId));
 		await using var reader = await command.ExecuteReaderAsync(token);
 
 		while (await reader.ReadAsync(token))

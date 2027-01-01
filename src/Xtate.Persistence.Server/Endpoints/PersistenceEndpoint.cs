@@ -25,7 +25,8 @@ namespace Xtate.Persistence.Server;
 
 /// <summary>
 ///     The gRPC interface for the hosts: checks what a host sends, has the application asked whether the host may use
-///     the partition, and turns a refusal into the status of the call. The contract is in <c>persistence.proto</c> and the README.
+///     the partition, and turns a refusal into the status of the call. The contract is in <c>persistence.proto</c>
+///     and the README.
 /// </summary>
 internal sealed partial class PersistenceEndpoint(
 	PairStore store,
@@ -243,7 +244,8 @@ internal sealed partial class PersistenceEndpoint(
 		return checkPoint.After.Count > 0 && !checkPoint.MayFollow(checkPoint.Id) ? checkPoint : throw Invalid(nameof(Commit.After));
 	}
 
-	private static Guid IdOf(ByteString id) => id.Length == CheckPointIdSize && new Guid(id.Span, bigEndian: true) is var value && value != CheckPoint.None ? value : throw Invalid(nameof(Commit.CheckPoint));
+	private static Guid IdOf(ByteString id) =>
+		id.Length == CheckPointIdSize && new Guid(id.Span, bigEndian: true) is var value && value != CheckPoint.None ? value : throw Invalid(nameof(Commit.CheckPoint));
 
 	private static void Require(StorageId storage)
 	{
@@ -270,11 +272,21 @@ internal sealed partial class PersistenceEndpoint(
 	private static RpcException Invalid(string name) => new(new Status(StatusCode.InvalidArgument, Res.Format(Resources.ErrorMessage_InvalidValue, name)));
 
 	[LoggerMessage(EventId = 34301, Level = LogLevel.Information, Message = "The call {Method} of the host {Host} is given up: it is not done after {Seconds} seconds.")]
-	private static partial void LogGivenUp(ILogger logger, string host, string method, double seconds);
+	private static partial void LogGivenUp(ILogger logger,
+										   string host,
+										   string method,
+										   double seconds);
 
 	[LoggerMessage(EventId = 34303, Level = LogLevel.Error, Message = "A check point of the host {Host} is refused for now: those that are not committed yet have {MaxSize} bytes together.")]
 	private static partial void LogFull(ILogger logger, string host, long maxSize);
 
-	[LoggerMessage(EventId = 34302, Level = LogLevel.Error, Message = "The host {Host} writes a check point of the storage {Key} of the section {Section} of the partition {Partition} that is larger than {MaxSize} bytes: it is refused.")]
-	private static partial void LogTooLarge(ILogger logger, string host, string partition, string? section, string key, int maxSize);
+	[LoggerMessage(
+		EventId = 34302, Level = LogLevel.Error,
+		Message = "The host {Host} writes a check point of the storage {Key} of the section {Section} of the partition {Partition} that is larger than {MaxSize} bytes: it is refused.")]
+	private static partial void LogTooLarge(ILogger logger,
+											string host,
+											string partition,
+											string? section,
+											string key,
+											int maxSize);
 }

@@ -25,11 +25,11 @@ using Npgsql;
 namespace Xtate.Persistence.Server.Test;
 
 /// <summary>
-///     A schema of its own, <c>xs_&lt;random&gt;</c>, in a provisioned database. The connection strings of a user that may create
-///     a schema and of a restricted one are read from <c>XTXDB_PERSISTENCE_MIGRATOR</c> and <c>XTXDB_PERSISTENCE_RUNTIME</c> or
-///     from <c>XTXDB_IDENTITY_MIGRATOR</c> and <c>XTXDB_IDENTITY_RUNTIME</c>; from the user or the process environment. Without
-///     a pair the test is inconclusive: the SQL needs a real server. The schema is dropped on disposal, so tests run in
-///     parallel and leave nothing behind.
+///     A schema of its own, <c>xs_&lt;random&gt;</c>, in a provisioned database. The connection strings of a user
+///     that may create a schema and of a restricted one are read from <c>XTXDB_PERSISTENCE_MIGRATOR</c> and
+///     <c>XTXDB_PERSISTENCE_RUNTIME</c> or from <c>XTXDB_IDENTITY_MIGRATOR</c> and <c>XTXDB_IDENTITY_RUNTIME</c>;
+///     from the user or the process environment. Without a pair the test is inconclusive: the SQL needs a real
+///     server. The schema is dropped on disposal, so tests run in parallel and leave nothing behind.
 /// </summary>
 internal sealed class TestDatabase : IAsyncDisposable
 {
@@ -96,7 +96,8 @@ internal sealed class TestDatabase : IAsyncDisposable
 
 	public Task Migrate() => Migrate(Migrator, RuntimeRole);
 
-	public static Task Migrate(NpgsqlDataSource migrator, string runtimeRole) => new PersistenceDatabase(NullLogger<PersistenceDatabase>.Instance).Migrate(migrator, runtimeRole, CancellationToken.None);
+	public static Task Migrate(NpgsqlDataSource migrator, string runtimeRole) =>
+		new PersistenceDatabase(NullLogger<PersistenceDatabase>.Instance).Migrate(migrator, runtimeRole, CancellationToken.None);
 
 	/// <summary>The number of rows of the table.</summary>
 	public async Task<long> Count(string table)

@@ -51,11 +51,12 @@ public static class PersistenceServerExtensions
 		services.AddSingleton<PairStore>();
 		services.AddSingleton<PersistenceEndpoint>();
 		services.AddHealthChecks().AddCheck<DatabaseReadinessCheck>(name: @"persistence", tags: [@"ready"]);
-		services.AddGrpc().AddServiceOptions<PersistenceEndpoint>(static options =>
-																  {
-																	  options.MaxReceiveMessageSize = PersistenceEndpoint.MaxCheckPointSize;
-																	  options.MaxSendMessageSize = null;
-																  });
+		services.AddGrpc()
+				.AddServiceOptions<PersistenceEndpoint>(static options =>
+														{
+															options.MaxReceiveMessageSize = PersistenceEndpoint.MaxCheckPointSize;
+															options.MaxSendMessageSize = null;
+														});
 
 		return services;
 	}

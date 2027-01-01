@@ -174,7 +174,7 @@ public class StorageTest
 
 		Assert.AreEqual((StatusCode.InvalidArgument, null), await Refusal(() => server.A.Write(Root, Never, Set(new string(c: 'n', count: 2049), value: "x"))));
 		Assert.AreEqual((StatusCode.InvalidArgument, null), await Refusal(() => server.A.Write(Root, Never, Set(name: "", value: "x"))));
-		Assert.AreEqual((StatusCode.InvalidArgument, null), await Refusal(() => server.A.Write(Root, after: [], Set(name: "a", value: "x"))));
+		Assert.AreEqual((StatusCode.InvalidArgument, null), await Refusal(() => server.A.Write(Root, [], Set(name: "a", value: "x"))));
 		Assert.AreEqual((StatusCode.InvalidArgument, null), await Refusal(() => server.A.Remove(Root, key: "")));
 		Assert.AreEqual((StatusCode.InvalidArgument, null), await Refusal(() => server.A.Read("")));
 		Assert.AreEqual((StatusCode.InvalidArgument, null), await Refusal(() => server.A.Read(Root, section: "")));
@@ -236,7 +236,7 @@ public class StorageTest
 		var longest = new string(c: 's', count: 512);
 		await server.A.Write(Root, Never, Set(name: "a", value: "itself"));
 		await server.A.WriteSection(Root, section: "one", Set(name: "a", value: "one"));
-		await server.A.WriteSection(Root, section: longest, Set(name: "a", value: "longest"));
+		await server.A.WriteSection(Root, longest, Set(name: "a", value: "longest"));
 
 		Assert.AreEqual(expected: "a=itself", (await server.A.Read(Root)).Pairs);
 		Assert.AreEqual(expected: "a=one", (await server.A.Read(Root, section: "one")).Pairs);

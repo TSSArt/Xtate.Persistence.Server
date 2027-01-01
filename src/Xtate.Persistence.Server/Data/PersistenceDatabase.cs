@@ -61,7 +61,7 @@ public sealed partial class PersistenceDatabase(ILogger<PersistenceDatabase> log
 			throw new InvalidOperationException(Resources.Exception_SearchPathNamesNoSchema);
 		}
 
-		await Unlimited(transaction.Command(@"select pg_advisory_xact_lock(hashtextextended(@key, 0))", (@"key", @"xtate-persistence:" + schema))).Execute(token);
+		await Unlimited(transaction.Command(sql: @"select pg_advisory_xact_lock(hashtextextended(@key, 0))", (@"key", @"xtate-persistence:" + schema))).Execute(token);
 		await transaction.Command(@"create table if not exists persistence_version (script text primary key, checksum bytea not null, applied_at timestamptz not null default now())").Execute(token);
 
 		var applied = await ReadApplied(transaction, token);
@@ -76,7 +76,8 @@ public sealed partial class PersistenceDatabase(ILogger<PersistenceDatabase> log
 			if (!applied.TryGetValue(script.Name, out var checksum))
 			{
 				await Unlimited(transaction.Command(script.Sql)).Execute(token);
-				await transaction.Command(@"insert into persistence_version (script, checksum) values (@script, @checksum)", (@"script", script.Name), (@"checksum", script.Checksum)).Execute(token);
+				await transaction.Command(sql: @"insert into persistence_version (script, checksum) values (@script, @checksum)", (@"script", script.Name), (@"checksum", script.Checksum))
+								 .Execute(token);
 			}
 			else if (!checksum.AsSpan().SequenceEqual(script.Checksum))
 			{
@@ -86,9 +87,10 @@ public sealed partial class PersistenceDatabase(ILogger<PersistenceDatabase> log
 
 		// A role cannot be a parameter of a grant: the server quotes it. It is one of the catalog, so never "public", which is everybody.
 		var grant = await transaction.Command(
-			@"select format('grant usage on schema %1$I to %2$I;
+										 sql: @"select format('grant usage on schema %1$I to %2$I;
 			                 grant select on persistence_version to %2$I;
-			                 grant select, insert, update, delete on storage, pair to %2$I', current_schema(), rolname) from pg_roles where rolname = @role", (@"role", runtimeRole)).Scalar(token);
+			                 grant select, insert, update, delete on storage, pair to %2$I', current_schema(), rolname) from pg_roles where rolname = @role", (@"role", runtimeRole))
+									 .Scalar(token);
 
 		if (grant is not string sql)
 		{
@@ -101,7 +103,10 @@ public sealed partial class PersistenceDatabase(ILogger<PersistenceDatabase> log
 		LogMigrated(logger, schema, applied.Count, Scripts.Length - applied.Count, runtimeRole);
 	}
 
-	/// <summary>Whether the tables are those of this version. More scripts than it has do not count: a newer version applied them.</summary>
+	/// <summary>
+	///     Whether the tables are those of this version. More scripts than it has do not count: a newer version applied
+	///     them.
+	/// </summary>
 	internal static async Task<bool> IsCurrent(NpgsqlDataSource runtime, CancellationToken token)
 	{
 		await using var connection = await runtime.OpenConnectionAsync(token);

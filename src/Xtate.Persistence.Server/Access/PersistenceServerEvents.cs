@@ -18,9 +18,9 @@
 namespace Xtate.Persistence.Server;
 
 /// <summary>
-///     The two questions about access that the server leaves to the application. Both handlers are required. A handler that
-///     gives no answer refuses the call; after one that throws, the call ends with <c>UNAVAILABLE</c>, and the host may
-///     repeat it.
+///     The two questions about access that the server leaves to the application. Both handlers are required. A
+///     handler that gives no answer refuses the call; after one that throws, the call ends with <c>UNAVAILABLE</c>,
+///     and the host may repeat it.
 /// </summary>
 public sealed class PersistenceServerEvents
 {

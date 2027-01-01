@@ -28,7 +28,11 @@ namespace Xtate.Persistence.Server;
 internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<PairStore> logger)
 {
 	/// <summary>The storage as it is now.</summary>
-	public async Task<StorageSnapshot> Read(Caller caller, string partition, string? section, string key, CancellationToken token)
+	public async Task<StorageSnapshot> Read(Caller caller,
+											string partition,
+											string? section,
+											string key,
+											CancellationToken token)
 	{
 		var connection = await dataSource.OpenConnectionAsync(token);
 		NpgsqlTransaction? transaction = null;
@@ -39,7 +43,9 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 			// One snapshot for all: nobody waits for a host that reads slowly.
 			transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, token);
 
-			var rows = await transaction.Command(@"select id, check_point from storage where tenant_id = @tenant and partition = @partition and section = @section and key = @key", (@"tenant", TenantOf(caller)), (@"partition", partition), (@"section", SectionOf(section)), (@"key", key))
+			var rows = await transaction.Command(
+											sql: @"select id, check_point from storage where tenant_id = @tenant and partition = @partition and section = @section and key = @key",
+											(@"tenant", TenantOf(caller)), (@"partition", partition), (@"section", SectionOf(section)), (@"key", key))
 										.Read(static reader => (Id: reader.GetInt64(0), CheckPoint: reader.GetGuid(1)), token);
 
 			snapshot = rows.Count > 0 ? new StorageSnapshot(transaction, rows[0].Id, rows[0].CheckPoint) : new StorageSnapshot(transaction, storageId: null, CheckPoint.None);
@@ -85,32 +91,38 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 		if (changes.RemovedRanges is { Firsts.Length: > 0 } removed)
 		{
 			await transaction.Command(
-				@"delete from pair using unnest(@firsts, @ends) as removed(first_name, end_name)
+								 sql: @"delete from pair using unnest(@firsts, @ends) as removed(first_name, end_name)
 				  where storage_id = @storage and name >= first_name and name < end_name",
-				(@"storage", storageId), (@"firsts", removed.Firsts), (@"ends", removed.Ends)).Execute(token);
+								 (@"storage", storageId), (@"firsts", removed.Firsts), (@"ends", removed.Ends))
+							 .Execute(token);
 		}
 
 		if (changes.RemovedNames is { Length: > 0 } removedNames)
 		{
-			await transaction.Command(@"delete from pair where storage_id = @storage and name = any(@names)", (@"storage", storageId), (@"names", removedNames)).Execute(token);
+			await transaction.Command(sql: @"delete from pair where storage_id = @storage and name = any(@names)", (@"storage", storageId), (@"names", removedNames)).Execute(token);
 		}
 
 		if (changes.SetPairs is { Names.Length: > 0 } set)
 		{
 			await transaction.Command(
-				@"insert into pair (storage_id, name, value) select @storage, * from unnest(@names, @values)
+								 sql: @"insert into pair (storage_id, name, value) select @storage, * from unnest(@names, @values)
 				  on conflict (storage_id, name) do update set value = excluded.value",
-				(@"storage", storageId), (@"names", set.Names), (@"values", set.Values)).Execute(token);
+								 (@"storage", storageId), (@"names", set.Names), (@"values", set.Values))
+							 .Execute(token);
 		}
 
-		await transaction.Command(@"update storage set check_point = @checkPoint, updated_at = now() where id = @storage", (@"storage", storageId), (@"checkPoint", checkPoint.Id)).Execute(token);
+		await transaction.Command(sql: @"update storage set check_point = @checkPoint, updated_at = now() where id = @storage", (@"storage", storageId), (@"checkPoint", checkPoint.Id)).Execute(token);
 		await transaction.CommitAsync(token);
 
 		return true;
 	}
 
 	/// <summary>Whether there is anything that <see cref="Remove" /> would remove.</summary>
-	public async Task<bool> Has(Caller caller, string partition, string? section, string? key, CancellationToken token)
+	public async Task<bool> Has(Caller caller,
+								string partition,
+								string? section,
+								string? key,
+								CancellationToken token)
 	{
 		await using var connection = await dataSource.OpenConnectionAsync(token);
 		await using var transaction = await connection.BeginTransactionAsync(token);
@@ -124,7 +136,11 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 	///     Removes the storage; without a <paramref name="key" /> all of the section, and without a
 	///     <paramref name="section" /> too all of the partition with its sections.
 	/// </summary>
-	public async Task Remove(Caller caller, string partition, string? section, string? key, CancellationToken token)
+	public async Task Remove(Caller caller,
+							 string partition,
+							 string? section,
+							 string? key,
+							 CancellationToken token)
 	{
 		await using var connection = await dataSource.OpenConnectionAsync(token);
 		await using var transaction = await connection.BeginTransactionAsync(token);
@@ -143,7 +159,10 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 	private static string SectionOf(string? section) => section ?? string.Empty;
 
 	/// <summary>The storages a removal is about: one, those of a section, or those of the partition.</summary>
-	private static (string Condition, (string, object?)[] Parameters) Matching(Caller caller, string partition, string? section, string? key)
+	private static (string Condition, (string, object?)[] Parameters) Matching(Caller caller,
+																			   string partition,
+																			   string? section,
+																			   string? key)
 	{
 		var condition = @"tenant_id = @tenant and partition = @partition";
 		List<(string, object?)> parameters = [(@"tenant", TenantOf(caller)), (@"partition", partition)];
@@ -165,17 +184,19 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 
 	/// <summary>The storage, locked until the transaction ends. A new one is there only when the transaction is committed.</summary>
 	private static async Task<(long Id, Guid CheckPoint)> LockStorage(NpgsqlTransaction transaction,
-																	 Caller caller,
-																	 string partition,
-																	 string? section,
-																	 string key,
-																	 CancellationToken token)
+																	  Caller caller,
+																	  string partition,
+																	  string? section,
+																	  string key,
+																	  CancellationToken token)
 	{
 		(string, object?)[] parameters = [(@"tenant", TenantOf(caller)), (@"partition", partition), (@"section", SectionOf(section)), (@"key", key), (@"none", CheckPoint.None)];
 
 		while (true)
 		{
-			var rows = await transaction.Command(@"select id, check_point from storage where tenant_id = @tenant and partition = @partition and section = @section and key = @key for update", parameters[..4])
+			var rows = await transaction.Command(
+											sql: @"select id, check_point from storage where tenant_id = @tenant and partition = @partition and section = @section and key = @key for update",
+											parameters[..4])
 										.Read(static reader => (reader.GetInt64(0), reader.GetGuid(1)), token);
 
 			if (rows.Count > 0)
@@ -183,13 +204,16 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 				return rows[0];
 			}
 
-			await transaction.Command(@"insert into storage (tenant_id, partition, section, key, check_point) values (@tenant, @partition, @section, @key, @none) on conflict do nothing", parameters).Execute(token);
+			await transaction.Command(
+								 sql: @"insert into storage (tenant_id, partition, section, key, check_point) values (@tenant, @partition, @section, @key, @none) on conflict do nothing", parameters)
+							 .Execute(token);
 		}
 	}
 
 	[LoggerMessage(
 		EventId = 34201, Level = LogLevel.Error,
-		Message = "The host {Host} writes the storage {Key} of the section {Section} of the partition {Partition} of the tenant {Tenant}, but its last check point {CheckPoint} is none the host knows: the write is refused.")]
+		Message =
+			"The host {Host} writes the storage {Key} of the section {Section} of the partition {Partition} of the tenant {Tenant}, but its last check point {CheckPoint} is none the host knows: the write is refused.")]
 	private static partial void LogAnotherWriter(ILogger logger,
 												 string host,
 												 string? tenant,
@@ -198,7 +222,9 @@ internal sealed partial class PairStore(NpgsqlDataSource dataSource, ILogger<Pai
 												 string key,
 												 Guid checkPoint);
 
-	[LoggerMessage(EventId = 34202, Level = LogLevel.Debug, Message = "The host {Host} removed the storage {Key} of the section {Section} of the partition {Partition} of the tenant {Tenant}: {Count} were there.")]
+	[LoggerMessage(
+		EventId = 34202, Level = LogLevel.Debug,
+		Message = "The host {Host} removed the storage {Key} of the section {Section} of the partition {Partition} of the tenant {Tenant}: {Count} were there.")]
 	private static partial void LogRemoved(ILogger logger,
 										   string host,
 										   string? tenant,

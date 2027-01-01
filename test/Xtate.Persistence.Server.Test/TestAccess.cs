@@ -21,7 +21,10 @@ using System.Threading.Tasks;
 
 namespace Xtate.Persistence.Server.Test;
 
-/// <summary>What the application says about access: there are the hosts <c>a</c> and <c>b</c>, and the partitions the test registers.</summary>
+/// <summary>
+///     What the application says about access: there are the hosts <c>a</c> and <c>b</c>, and the partitions the test
+///     registers.
+/// </summary>
 internal sealed class TestAccess
 {
 	private readonly Dictionary<string, string> _hosts = [];

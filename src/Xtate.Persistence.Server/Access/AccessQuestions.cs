@@ -44,8 +44,9 @@ internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer
 	public static Caller CallerOf(HttpContext context) => context.Features.GetRequiredFeature<Caller>();
 
 	/// <summary>
-	///     Finds out who calls, and only then goes on: a stranger cannot make the server read what it sends. A refused call has
-	///     no gRPC answer but a status of HTTP, which a client of gRPC takes for <c>UNAUTHENTICATED</c> or <c>UNAVAILABLE</c>.
+	///     Finds out who calls, and only then goes on: a stranger cannot make the server read what it sends. A refused
+	///     call has no gRPC answer but a status of HTTP, which a client of gRPC takes for <c>UNAUTHENTICATED</c> or
+	///     <c>UNAVAILABLE</c>.
 	/// </summary>
 	public async Task Identify(HttpContext context, RequestDelegate next)
 	{
@@ -113,7 +114,7 @@ internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer
 		{
 			LogPartitionRefused(logger, caller.Name, caller.TenantId, partition, question.OwnerAddress);
 
-			Metadata trailers = question.OwnerAddress is { } address ? new Metadata { { OwnerAddressTrailer, address } } : [];
+			var trailers = question.OwnerAddress is { } address ? new Metadata { { OwnerAddressTrailer, address } } : [];
 
 			throw new RpcException(new Status(StatusCode.FailedPrecondition, Resources.ErrorMessage_PartitionIsRefused), trailers);
 		}
@@ -178,10 +179,18 @@ internal sealed partial class AccessQuestions(Func<BearerContext, Task> onBearer
 	[LoggerMessage(
 		EventId = 34004, Level = LogLevel.Warning,
 		Message = "Whether the host {Host} may use the partition {Partition} of the tenant {Tenant} is not known, the application failed to say it: the call is refused for now.")]
-	private static partial void LogNoAnswerAboutPartition(ILogger logger, Exception exception, string host, string? tenant, string partition);
+	private static partial void LogNoAnswerAboutPartition(ILogger logger,
+														  Exception exception,
+														  string host,
+														  string? tenant,
+														  string partition);
 
 	[LoggerMessage(EventId = 34005, Level = LogLevel.Warning, Message = "The host {Host} may not use the partition {Partition} of the tenant {Tenant}: the owner is {Owner}.")]
-	private static partial void LogPartitionRefused(ILogger logger, string host, string? tenant, string partition, string? owner);
+	private static partial void LogPartitionRefused(ILogger logger,
+													string host,
+													string? tenant,
+													string partition,
+													string? owner);
 
 	[LoggerMessage(EventId = 34006, Level = LogLevel.Warning, Message = "The call {Path} of the host {Host} is refused: it names another tenant than the one the application accepts.")]
 	private static partial void LogAnotherTenant(ILogger logger, string host, string? path);

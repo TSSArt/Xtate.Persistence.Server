@@ -24,7 +24,11 @@ namespace Xtate.Persistence.Server;
 /// <param name="bearer">Its token; <c>null</c>: it sent none. Never logged.</param>
 /// <param name="name">Its name.</param>
 /// <param name="tenantId">The tenant whose data it uses; <c>null</c>: none.</param>
-internal sealed class Caller(HttpContext httpContext, string? bearer, string name, string? tenantId)
+internal sealed class Caller(
+	HttpContext httpContext,
+	string? bearer,
+	string name,
+	string? tenantId)
 {
 	public HttpContext HttpContext => httpContext;
 

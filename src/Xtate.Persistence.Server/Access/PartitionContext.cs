@@ -66,8 +66,8 @@ public sealed class PartitionContext
 
 	/// <summary>The host may not use the partition.</summary>
 	/// <param name="ownerAddress">
-	///     The address of the host that may, which the caller is told; <c>null</c>: none may, or it is not known. Printable ASCII
-	///     characters only.
+	///     The address of the host that may, which the caller is told; <c>null</c>: none may, or it is not known.
+	///     Printable ASCII characters only.
 	/// </param>
 	public void Refuse(string? ownerAddress = null)
 	{
